@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -451,8 +452,9 @@ export default function HomeScreen() {
 
       {/* 7. Floating Action Bar (Tải lên tài liệu + Quét OCR) */}
       <View style={styles.fabContainer}>
-        <Pressable
+        <TouchableOpacity
           onPress={() => router.push("/document/scan")}
+          activeOpacity={0.85}
           style={[
             styles.scanButton,
             isDarkMode && {
@@ -464,17 +466,15 @@ export default function HomeScreen() {
           <Text style={[styles.scanText, isDarkMode && { color: "#A5B4FC" }]}>
             Quét Camera
           </Text>
-        </Pressable>
-        <Pressable
+        </TouchableOpacity>
+        <TouchableOpacity
           onPress={() => router.push("/document/new")}
-          style={({ pressed }) => [
-            styles.uploadPillButton,
-            pressed && { backgroundColor: "#4338CA", transform: [{ scale: 0.98 }] },
-          ]}
+          activeOpacity={0.85}
+          style={styles.uploadPillButton}
         >
           <Plus size={18} color="#FFFFFF" strokeWidth={2.5} />
           <Text style={styles.uploadPillText}>Tải lên tài liệu</Text>
-        </Pressable>
+        </TouchableOpacity>
       </View>
 
       {/* Modal Xác nhận Xóa Tài liệu */}

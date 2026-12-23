@@ -101,11 +101,7 @@ export default function ForgotPasswordScreen() {
                 accessibilityRole="button"
                 onPress={handleRequestOTP}
                 disabled={isLoading}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  (pressed || isLoading) && styles.pressed,
-                  isLoading && { opacity: 0.7 },
-                ]}
+                style={[styles.primaryButton, isLoading && { opacity: 0.7 }]}
               >
                 {isLoading ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
