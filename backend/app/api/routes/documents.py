@@ -3,6 +3,7 @@ DocuGraph AI – Documents API Router
 Handles document upload, On-Device ML Kit OCR ingestion, listing, and detail retrieval.
 """
 import base64
+from datetime import datetime
 import time
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
 from pydantic import BaseModel
@@ -13,7 +14,12 @@ from app.models.document import Document
 from app.schemas.document import DocumentResponse, DocumentUploadResponse, OcrDocumentCreateRequest
 from app.services.document_service import process_document_sync, extract_text_from_file
 from app.services.gemini_service import extract_text_from_image_bytes
-from app.services.supabase_service import sync_document_to_supabase, verify_supabase_user
+from app.services.supabase_service import (
+    sync_document_to_supabase,
+    verify_supabase_user,
+    fetch_documents_from_supabase,
+    fetch_document_by_id_from_supabase,
+)
 
 router = APIRouter()
 
@@ -52,21 +58,73 @@ async def list_documents(
         .order_by(Document.created_at.desc())
         .limit(30)
     )
-    docs = result.scalars().all()
+    docs = list(result.scalars().all())
     for d in docs:
         if d.status == "processing":
             d.status = "ready"
+
+    # Restore from Supabase Cloud if ephemeral SQLite on Render was reset after redeploy
+    existing_ids = {d.id for d in docs}
+    sb_docs = await fetch_documents_from_supabase(user_id, user_jwt=authorization)
+    for row in sb_docs:
+        rid = str(row.get("id") or "")
+        if rid and rid not in existing_ids:
+            raw_dt = row.get("created_at")
+            try:
+                parsed_dt = datetime.fromisoformat(str(raw_dt).replace("Z", "+00:00")) if raw_dt else datetime.utcnow()
+            except Exception:
+                parsed_dt = datetime.utcnow()
+            restored = Document(
+                id=rid,
+                owner_id=user_id,
+                title=row.get("title") or "Tài liệu học tập",
+                file_type=row.get("file_type") or "PDF",
+                file_size=row.get("file_size"),
+                num_pages=int(row.get("num_pages") or 1),
+                status=row.get("status") or "ready",
+                summary_tldr=row.get("summary_tldr"),
+                summary_detailed=row.get("summary_detailed"),
+                created_at=parsed_dt,
+            )
+            docs.append(restored)
+            existing_ids.add(rid)
+
     return docs
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
-async def get_document(document_id: str, db: AsyncSession = Depends(get_db)):
-    """Get single document detail with summary."""
+async def get_document(
+    document_id: str,
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get single document detail with summary (falls back to Supabase Cloud if Render SQLite reset)."""
     result = await db.execute(select(Document).where(Document.id == document_id))
     doc = result.scalar_one_or_none()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found")
-    return doc
+    if doc:
+        return doc
+
+    sb_row = await fetch_document_by_id_from_supabase(document_id, user_jwt=authorization)
+    if sb_row:
+        raw_dt = sb_row.get("created_at")
+        try:
+            parsed_dt = datetime.fromisoformat(str(raw_dt).replace("Z", "+00:00")) if raw_dt else datetime.utcnow()
+        except Exception:
+            parsed_dt = datetime.utcnow()
+        return Document(
+            id=str(sb_row.get("id") or document_id),
+            owner_id=sb_row.get("user_id"),
+            title=sb_row.get("title") or "Tài liệu học tập",
+            file_type=sb_row.get("file_type") or "PDF",
+            file_size=sb_row.get("file_size"),
+            num_pages=int(sb_row.get("num_pages") or 1),
+            status=sb_row.get("status") or "ready",
+            summary_tldr=sb_row.get("summary_tldr"),
+            summary_detailed=sb_row.get("summary_detailed"),
+            created_at=parsed_dt,
+        )
+
+    raise HTTPException(status_code=404, detail="Document not found")
 
 
 @router.delete("/{document_id}")

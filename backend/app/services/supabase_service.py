@@ -92,6 +92,8 @@ async def sync_document_to_supabase(doc_dict: dict, user_jwt: str | None = None)
         }
         if user_info and user_info.get("id"):
             payload["user_id"] = user_info["id"]
+        elif doc_dict.get("user_id"):
+            payload["user_id"] = str(doc_dict["user_id"])
 
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(
@@ -103,4 +105,52 @@ async def sync_document_to_supabase(doc_dict: dict, user_jwt: str | None = None)
     except Exception as e:
         logger.debug(f"Supabase document sync skipped: {e}")
         return False
+
+
+async def fetch_documents_from_supabase(user_id: str | None, user_jwt: str | None = None) -> list[dict]:
+    """
+    Fetches persisted documents for a user from Supabase Cloud PostgreSQL.
+    Protects against Render Free Tier ephemeral SQLite wipes after redeploys.
+    """
+    if not user_id:
+        return []
+    try:
+        headers = _get_auth_headers(user_jwt)
+        params = {
+            "user_id": f"eq.{user_id}",
+            "order": "created_at.desc",
+            "limit": "30",
+        }
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/documents",
+                headers=headers,
+                params=params,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, list):
+                    return data
+    except Exception as e:
+        logger.debug(f"Supabase fetch_documents skipped: {e}")
+    return []
+
+
+async def fetch_document_by_id_from_supabase(document_id: str, user_jwt: str | None = None) -> dict | None:
+    """Fetches a single document from Supabase Cloud if missing in ephemeral local SQLite."""
+    try:
+        headers = _get_auth_headers(user_jwt)
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/documents",
+                headers=headers,
+                params={"id": f"eq.{document_id}", "limit": "1"},
+            )
+            if resp.status_code == 200:
+                rows = resp.json()
+                if isinstance(rows, list) and rows:
+                    return rows[0]
+    except Exception as e:
+        logger.debug(f"Supabase fetch_document_by_id skipped: {e}")
+    return None
 
