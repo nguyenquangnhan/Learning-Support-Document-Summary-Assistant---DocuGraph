@@ -167,14 +167,14 @@ export default function DocumentSummaryScreen() {
                 activeTab === "detailed"
                   ? "#4F46E5"
                   : isDarkMode
-                  ? "#1E293B"
-                  : "#F8FAFC",
+                    ? "#1E293B"
+                    : "#F8FAFC",
               borderColor:
                 activeTab === "detailed"
                   ? "#4F46E5"
                   : isDarkMode
-                  ? "#334155"
-                  : "#E2E8F0",
+                    ? "#334155"
+                    : "#E2E8F0",
             }}
             className="py-1.5 px-3 rounded-xl border"
           >
@@ -184,8 +184,8 @@ export default function DocumentSummaryScreen() {
                   activeTab === "detailed"
                     ? "#FFFFFF"
                     : isDarkMode
-                    ? "#CBD5E1"
-                    : "#475569",
+                      ? "#CBD5E1"
+                      : "#475569",
               }}
               className="text-xs font-bold"
             >
@@ -200,14 +200,14 @@ export default function DocumentSummaryScreen() {
                 activeTab === "tldr"
                   ? "#4F46E5"
                   : isDarkMode
-                  ? "#1E293B"
-                  : "#F8FAFC",
+                    ? "#1E293B"
+                    : "#F8FAFC",
               borderColor:
                 activeTab === "tldr"
                   ? "#4F46E5"
                   : isDarkMode
-                  ? "#334155"
-                  : "#E2E8F0",
+                    ? "#334155"
+                    : "#E2E8F0",
             }}
             className="py-1.5 px-3 rounded-xl border"
           >
@@ -217,8 +217,8 @@ export default function DocumentSummaryScreen() {
                   activeTab === "tldr"
                     ? "#FFFFFF"
                     : isDarkMode
-                    ? "#CBD5E1"
-                    : "#475569",
+                      ? "#CBD5E1"
+                      : "#475569",
               }}
               className="text-xs font-bold"
             >
