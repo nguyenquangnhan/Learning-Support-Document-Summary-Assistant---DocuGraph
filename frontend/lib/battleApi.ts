@@ -52,6 +52,7 @@ export const battleApi = {
     hostName: string;
     documentId: string;
     documentTitle?: string;
+    documentContent?: string;
     numQuestions?: number;
   }): Promise<BattleRoomState> {
     try {
@@ -62,6 +63,7 @@ export const battleApi = {
           host_name: params.hostName,
           document_id: params.documentId,
           document_title: params.documentTitle,
+          document_content: params.documentContent,
           num_questions: params.numQuestions ?? 5,
         },
         { timeout: 60000 }

@@ -4,7 +4,7 @@
  *  - Người chơi: nhập mã phòng -> vào phòng chờ
  *  - Chỉ khi chủ phòng bấm "Bắt đầu" thì tất cả mới cùng chơi
  */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -20,11 +20,13 @@ import { Swords, LogIn, Crown, FileText, CheckCircle2 } from "lucide-react-nativ
 import { sl } from "../../src/core/di/injection_container";
 import { useAuthStore } from "../../stores/authStore";
 import { useThemeStore } from "../../stores/themeStore";
+import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 import { battleApi } from "../../lib/battleApi";
 
 export default function BattleLobbyScreen() {
   const router = useRouter();
-  const { documentId: presetDocId } = useLocalSearchParams<{ documentId?: string }>();
+  const params = useLocalSearchParams<{ documentId?: string | string[] }>();
+  const presetDocId = Array.isArray(params.documentId) ? params.documentId[0] : params.documentId;
   const user = useAuthStore((s) => s.user);
   const isDarkMode = useThemeStore((s) => s.isDarkMode);
   const userId = user?.id || "";
@@ -35,6 +37,12 @@ export default function BattleLobbyScreen() {
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (presetDocId) {
+      setSelectedDocId(presetDocId);
+    }
+  }, [presetDocId]);
 
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ["documents", userId || "guest"],
@@ -48,6 +56,12 @@ export default function BattleLobbyScreen() {
   });
 
   const effectiveDocId = selectedDocId || documents[0]?.id || "";
+  const previewResource = useSharedDocsStore((s) =>
+    effectiveDocId ? s.previewResourceById[String(effectiveDocId)] : undefined
+  );
+  const hasSharedDocOption = Boolean(
+    previewResource && !documents.some((d) => d.id === previewResource.id)
+  );
 
   const handleCreateRoom = async () => {
     setError("");
@@ -55,9 +69,27 @@ export default function BattleLobbyScreen() {
       setError("Vui lòng đăng nhập để tạo phòng đấu trí.");
       return;
     }
-    const doc = documents.find((d) => d.id === effectiveDocId);
-    if (!doc) {
-      setError("Bạn cần chọn một tài liệu trong Tủ sách để làm đề thi.");
+    const personalDoc = documents.find((d) => d.id === effectiveDocId);
+    const chosenDoc = personalDoc
+      ? {
+          id: personalDoc.id,
+          title: personalDoc.title,
+          content: [personalDoc.summaryTldr, personalDoc.summaryDetailed]
+            .filter(Boolean)
+            .join("\n\n"),
+        }
+      : previewResource && previewResource.id === effectiveDocId
+        ? {
+            id: previewResource.id,
+            title: previewResource.title,
+            content: [previewResource.summaryTldr, previewResource.summaryDetailed]
+              .filter(Boolean)
+              .join("\n\n"),
+          }
+        : null;
+
+    if (!chosenDoc) {
+      setError("Bạn cần chọn một tài liệu trong Tủ sách hoặc Nhóm học để làm đề thi.");
       return;
     }
     setCreating(true);
@@ -65,8 +97,9 @@ export default function BattleLobbyScreen() {
       const room = await battleApi.createRoom({
         hostId: userId,
         hostName: userName,
-        documentId: doc.id,
-        documentTitle: doc.title,
+        documentId: chosenDoc.id,
+        documentTitle: chosenDoc.title,
+        documentContent: chosenDoc.content || undefined,
         numQuestions: 5,
       });
       router.push(`/battle/${room.room_code}`);
@@ -197,7 +230,7 @@ export default function BattleLobbyScreen() {
 
           {isLoading ? (
             <ActivityIndicator color="#4F46E5" />
-          ) : documents.length === 0 ? (
+          ) : documents.length === 0 && !hasSharedDocOption ? (
             <View className="items-center py-3">
               <Text className="text-xs text-slate-500 text-center mb-2">
                 Tủ sách của bạn đang trống. Hãy tải tài liệu lên trước khi tạo phòng.
@@ -210,36 +243,67 @@ export default function BattleLobbyScreen() {
               </Pressable>
             </View>
           ) : (
-            documents.slice(0, 8).map((doc) => {
-              const active = doc.id === effectiveDocId;
-              return (
+            <>
+              {hasSharedDocOption && previewResource ? (
                 <Pressable
-                  key={doc.id}
-                  onPress={() => setSelectedDocId(doc.id)}
+                  key={`shared_${previewResource.id}`}
+                  onPress={() => setSelectedDocId(previewResource.id)}
                   className={`flex-row items-center p-3 rounded-xl border mb-2 ${
-                    active ? "bg-indigo-50 border-indigo-500" : "bg-white border-slate-200"
+                    previewResource.id === effectiveDocId
+                      ? "bg-indigo-50 border-indigo-500"
+                      : "bg-white border-slate-200"
                   }`}
                 >
-                  <FileText size={16} color={active ? "#4F46E5" : "#64748B"} />
+                  <FileText
+                    size={16}
+                    color={previewResource.id === effectiveDocId ? "#4F46E5" : "#64748B"}
+                  />
                   <Text
                     numberOfLines={1}
                     className={`flex-1 ml-2 text-xs ${
-                      active ? "font-bold text-indigo-700" : "font-medium text-slate-700"
+                      previewResource.id === effectiveDocId
+                        ? "font-bold text-indigo-700"
+                        : "font-medium text-slate-700"
                     }`}
                   >
-                    {doc.title}
+                    [Nhóm] {previewResource.title}
                   </Text>
-                  {active && <CheckCircle2 size={16} color="#4F46E5" />}
+                  {previewResource.id === effectiveDocId && (
+                    <CheckCircle2 size={16} color="#4F46E5" />
+                  )}
                 </Pressable>
-              );
-            })
+              ) : null}
+              {documents.slice(0, 8).map((doc) => {
+                const active = doc.id === effectiveDocId;
+                return (
+                  <Pressable
+                    key={doc.id}
+                    onPress={() => setSelectedDocId(doc.id)}
+                    className={`flex-row items-center p-3 rounded-xl border mb-2 ${
+                      active ? "bg-indigo-50 border-indigo-500" : "bg-white border-slate-200"
+                    }`}
+                  >
+                    <FileText size={16} color={active ? "#4F46E5" : "#64748B"} />
+                    <Text
+                      numberOfLines={1}
+                      className={`flex-1 ml-2 text-xs ${
+                        active ? "font-bold text-indigo-700" : "font-medium text-slate-700"
+                      }`}
+                    >
+                      {doc.title}
+                    </Text>
+                    {active && <CheckCircle2 size={16} color="#4F46E5" />}
+                  </Pressable>
+                );
+              })}
+            </>
           )}
 
           <Pressable
             onPress={handleCreateRoom}
-            disabled={creating || documents.length === 0}
+            disabled={creating || (documents.length === 0 && !hasSharedDocOption)}
             className={`mt-2 rounded-xl py-3 flex-row items-center justify-center ${
-              documents.length === 0 ? "bg-slate-300" : "bg-amber-500"
+              documents.length === 0 && !hasSharedDocOption ? "bg-slate-300" : "bg-amber-500"
             }`}
           >
             {creating ? (

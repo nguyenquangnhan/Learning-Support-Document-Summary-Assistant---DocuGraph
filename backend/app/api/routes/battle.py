@@ -41,6 +41,7 @@ class CreateRoomRequest(BaseModel):
     host_name: str
     document_id: str
     document_title: str | None = None
+    document_content: str | None = None
     num_questions: int = 5
 
 
@@ -209,86 +210,43 @@ def _serialize(room: Room, viewer_id: str | None) -> dict:
     }
 
 
-FALLBACK_QUESTIONS = [
-    {
-        "question": "Mục tiêu chính của việc tóm tắt tài liệu học tập là gì?",
-        "options": [
-            {"key": "A", "text": "Nắm bắt các luận điểm cốt lõi và kiến thức trọng tâm nhanh chóng"},
-            {"key": "B", "text": "Sao chép nguyên văn toàn bộ nội dung mà không chọn lọc"},
-            {"key": "C", "text": "Xóa bỏ toàn bộ công thức và sơ đồ"},
-            {"key": "D", "text": "Chỉ đọc lướt tiêu đề"},
-        ],
-        "correct_option": "A",
-        "explanation": "Tóm tắt tài liệu giúp cô đọng kiến thức trọng tâm, tiết kiệm thời gian ôn tập và tăng khả năng tiếp thu.",
-    },
-    {
-        "question": "Phương pháp ôn tập chủ động (Active Recall) mang lại lợi ích gì lớn nhất?",
-        "options": [
-            {"key": "A", "text": "Kích hoạt vùng nhớ não bộ, ghi nhớ kiến thức sâu và lâu bền hơn"},
-            {"key": "B", "text": "Chỉ đọc lại sách nhiều lần một cách thụ động"},
-            {"key": "C", "text": "Bỏ qua các bài tập khó"},
-            {"key": "D", "text": "Học thuộc lòng mà không cần hiểu bản chất"},
-        ],
-        "correct_option": "A",
-        "explanation": "Active Recall buộc não phải chủ động trích xuất thông tin, củng cố liên kết neuron thần kinh.",
-    },
-    {
-        "question": "Hệ thống DocuGraph AI kết hợp Đồ thị tri thức (GraphRAG) nhằm mục đích gì?",
-        "options": [
-            {"key": "A", "text": "Xây dựng mạng lưới liên kết khái niệm và truy xuất chính xác theo ngữ cảnh"},
-            {"key": "B", "text": "Chỉ chuyển đổi định dạng tệp tin"},
-            {"key": "C", "text": "Tự động tắt máy tính khi học xong"},
-            {"key": "D", "text": "Chặn người dùng truy cập internet"},
-        ],
-        "correct_option": "A",
-        "explanation": "GraphRAG kết hợp Knowledge Graph và RAG để giải quyết bài toán suy luận đa bước phức tạp.",
-    },
-    {
-        "question": "Trong kiến trúc Clean Architecture, Domain Layer có đặc điểm cốt lõi nào?",
-        "options": [
-            {"key": "A", "text": "Độc lập hoàn toàn với UI, Database, Network và chứa business logic trọng tâm"},
-            {"key": "B", "text": "Phụ thuộc trực tiếp vào các component giao diện React Native"},
-            {"key": "C", "text": "Chỉ chứa các lệnh truy vấn SQL cụ thể"},
-            {"key": "D", "text": "Không được khai báo bất kỳ Entity hay Interface nào"},
-        ],
-        "correct_option": "A",
-        "explanation": "Domain layer là trung tâm của Clean Architecture, hoàn toàn độc lập với công nghệ và framework bên ngoài.",
-    },
-    {
-        "question": "Thuật toán tìm kiếm theo chiều sâu (DFS) trên đồ thị thường sử dụng cấu trúc dữ liệu nào?",
-        "options": [
-            {"key": "A", "text": "Ngăn xếp (Stack - LIFO) hoặc đệ quy"},
-            {"key": "B", "text": "Hàng đợi (Queue - FIFO)"},
-            {"key": "C", "text": "Bảng băm (Hash Table)"},
-            {"key": "D", "text": "Mảng một chiều tĩnh"},
-        ],
-        "correct_option": "A",
-        "explanation": "DFS duyệt sâu theo từng nhánh của đồ thị và sử dụng Stack (LIFO) hoặc ngăn xếp đệ quy.",
-    },
-]
-
-
-async def _load_questions(db: AsyncSession, document_id: str, num_questions: int) -> list[dict]:
-    rows = []
+async def _load_questions(
+    db: AsyncSession,
+    document_id: str,
+    num_questions: int,
+    document_title: str | None = None,
+    document_content: str | None = None,
+) -> list[dict]:
     try:
-        stmt = select(QuizQuestion).where(QuizQuestion.document_id == document_id)
-        rows = list((await db.execute(stmt)).scalars().all())
-    except Exception:
-        rows = []
+        # Chờ Gemini sinh câu hỏi bám sát giáo trình tối đa 35 giây (không cắt ngang bằng câu hỏi mẫu lạc đề)
+        rows = await asyncio.wait_for(
+            generate_quiz_for_document(
+                db,
+                document_id,
+                num_questions=num_questions,
+                document_title=document_title,
+                document_content=document_content,
+            ),
+            timeout=35.0,
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI đang mất nhiều thời gian để đọc giáo trình và sinh câu hỏi. Vui lòng thử bấm tạo phòng lại.",
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Không thể sinh câu hỏi từ giáo trình lúc này: {str(e)}",
+        )
 
     if not rows:
-        try:
-            # Chờ tạo câu hỏi từ LLM tối đa 4 giây, nếu timeout thì fallback ngay lập tức
-            rows = await asyncio.wait_for(
-                generate_quiz_for_document(db, document_id, num_questions=num_questions),
-                timeout=4.0,
-            )
-        except Exception:
-            rows = []
-
-    if not rows:
-        # Sử dụng bộ câu hỏi mẫu chất lượng cao làm fallback bảo đảm phòng chơi luôn sẵn sàng
-        return FALLBACK_QUESTIONS[: max(1, min(len(FALLBACK_QUESTIONS), num_questions))]
+        raise HTTPException(
+            status_code=503,
+            detail="AI chưa tạo được câu hỏi từ giáo trình này. Vui lòng thử lại sau vài giây.",
+        )
 
     return [
         {
@@ -314,7 +272,13 @@ async def create_room(req: CreateRoomRequest, db: AsyncSession = Depends(get_db)
     if not req.document_id.strip():
         raise HTTPException(status_code=400, detail="Vui lòng chọn tài liệu để tạo đề thi")
 
-    questions = await _load_questions(db, req.document_id, req.num_questions)
+    questions = await _load_questions(
+        db,
+        req.document_id,
+        req.num_questions,
+        document_title=req.document_title,
+        document_content=req.document_content,
+    )
     code = _generate_code()
     room = Room(
         code=code,

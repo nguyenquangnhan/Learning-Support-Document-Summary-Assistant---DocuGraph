@@ -406,6 +406,9 @@ export default function GroupScreen() {
         hostName: currentUserName || "Chủ phòng",
         documentId: firstDoc.id,
         documentTitle: firstDoc.title,
+        documentContent: [firstDoc.summaryTldr, firstDoc.summaryDetailed]
+          .filter(Boolean)
+          .join("\n\n") || undefined,
         numQuestions: 5,
       });
       showToast(`Đã tạo phòng đấu trí: ${room.room_code}`);
