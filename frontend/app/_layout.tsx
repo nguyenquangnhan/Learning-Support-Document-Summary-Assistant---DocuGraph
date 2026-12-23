@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAuthStore } from "../stores/authStore";
 import { useThemeStore } from "../stores/themeStore";
+import { useSharedDocsStore } from "../stores/sharedDocsStore";
 import "../global.css";
 
 const queryClient = new QueryClient();
@@ -14,10 +15,12 @@ export default function RootLayout() {
   const segments = useSegments();
   const { user, isGuest, isLoading, initializeAuth } = useAuthStore();
   const { isDarkMode, initializeTheme } = useThemeStore();
+  const { initializeSharedDocs } = useSharedDocsStore();
 
   useEffect(() => {
     initializeAuth();
     initializeTheme();
+    initializeSharedDocs();
   }, []);
 
   useEffect(() => {

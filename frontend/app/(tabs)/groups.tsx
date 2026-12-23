@@ -38,6 +38,7 @@ import { sl } from "../../src/core/di/injection_container";
 import { DocumentModel } from "../../src/features/documents/data/models/document_model";
 import { useAuthStore } from "../../stores/authStore";
 import { useThemeStore } from "../../stores/themeStore";
+import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 import { battleApi } from "../../lib/battleApi";
 
 interface GroupMember {
@@ -95,6 +96,7 @@ export default function GroupScreen() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
+  const { sharedByDocId, markDocumentShared } = useSharedDocsStore();
   const currentUserId = user?.id || "guest_user";
   const currentUserName = user?.full_name?.trim() || user?.email?.split("@")[0] || "Bạn";
   const currentUserEmail = user?.email || "student@vku.udn.vn";
@@ -203,31 +205,11 @@ export default function GroupScreen() {
 
   const activeGroup = groups.find((g) => g.id === selectedGroupId) || groups[0];
 
-  // Combine group's explicitly shared resources with user's uploaded documents if not yet added
+  // Chỉ hiển thị các tài liệu THỰC SỰ đã được chia sẻ vào nhóm (không tự động lấy tài liệu cá nhân chưa chia sẻ)
   const groupResources: SharedResource[] = React.useMemo(() => {
     if (!activeGroup) return [];
-    const map = new Map<string, SharedResource>();
-    for (const r of activeGroup.resources) {
-      map.set(r.id, r);
-    }
-    const myMember = activeGroup.members.find((m) => m.id === currentUserId);
-    const roleLabel = myMember?.role || "Thành viên";
-    for (const d of myDocuments) {
-      if (!map.has(d.id)) {
-        map.set(d.id, {
-          id: d.id,
-          title: d.title,
-          fileType: d.fileType,
-          numPages: d.numPages,
-          uploadedBy: `${currentUserName} (${roleLabel})`,
-          summaryTldr: d.summaryTldr,
-          summaryDetailed: d.summaryDetailed,
-          createdAt: d.createdAt,
-        });
-      }
-    }
-    return Array.from(map.values());
-  }, [activeGroup, myDocuments, currentUserName, currentUserId]);
+    return activeGroup.resources || [];
+  }, [activeGroup]);
 
   // Đồng bộ nhóm hiện tại lên server và Polling mỗi 2.5 giây để nhận thành viên mới + thông báo
   useEffect(() => {
@@ -333,15 +315,15 @@ export default function GroupScreen() {
             const updated = prev.map((g) =>
               g.code.toUpperCase() === code
                 ? {
-                    ...g,
-                    name: remoteGroup.name || g.name,
-                    members: remoteGroup.members,
-                    resources: remoteGroup.resources || g.resources,
-                  }
+                  ...g,
+                  name: remoteGroup.name || g.name,
+                  members: remoteGroup.members,
+                  resources: remoteGroup.resources || g.resources,
+                }
                 : g
             );
             const storageKey = `${STORAGE_KEY_GROUPS}_${user?.id || "guest"}`;
-            AsyncStorage.setItem(storageKey, JSON.stringify(updated)).catch(() => {});
+            AsyncStorage.setItem(storageKey, JSON.stringify(updated)).catch(() => { });
             return updated;
           });
         }
@@ -424,16 +406,7 @@ export default function GroupScreen() {
           color: "#4F46E5",
         },
       ],
-      resources: myDocuments.map((d) => ({
-        id: d.id,
-        title: d.title,
-        fileType: d.fileType || "PDF",
-        numPages: d.numPages || 1,
-        uploadedBy: `${currentUserName} (Trưởng nhóm)`,
-        summaryTldr: d.summaryTldr,
-        summaryDetailed: d.summaryDetailed,
-        createdAt: d.createdAt || new Date().toISOString(),
-      })),
+      resources: [],
     };
 
     try {
@@ -569,7 +542,7 @@ export default function GroupScreen() {
     if (!activeGroup) return;
     try {
       await api.delete(`/groups/${activeGroup.code}/members/${memberId}`);
-    } catch {}
+    } catch { }
     const updatedGroups = groups.map((g) =>
       g.id === activeGroup.id
         ? { ...g, members: g.members.filter((m) => m.id !== memberId) }
@@ -585,7 +558,7 @@ export default function GroupScreen() {
     const deletedName = activeGroup.name;
     try {
       await api.delete(`/groups/${activeGroup.code}`);
-    } catch {}
+    } catch { }
     const remaining = groups.filter((g) => g.id !== activeGroup.id);
     await persistGroups(remaining);
     setSelectedGroupId(remaining[0]?.id || "");
@@ -621,9 +594,20 @@ export default function GroupScreen() {
     }
   };
 
-  // 7. Share Existing Personal Document into Group
+  // 7. Share Existing Personal Document into Group (chỉ cho phép chia sẻ 1 lần duy nhất)
   const handleSharePersonalDocToGroup = async (doc: any) => {
     if (!activeGroup) return;
+
+    const alreadySharedMeta = sharedByDocId[doc.id];
+    const existsInCurrent = activeGroup.resources.some((r) => r.id === doc.id);
+    if (alreadySharedMeta || existsInCurrent) {
+      const targetGroup = alreadySharedMeta
+        ? `${alreadySharedMeta.groupName} (${alreadySharedMeta.groupCode})`
+        : `${activeGroup.name} (${activeGroup.code})`;
+      showToast(`Tài liệu này đã được chia sẻ vào ${targetGroup} và không thể chia sẻ tiếp!`);
+      return;
+    }
+
     const myMember = activeGroup.members.find((m) => m.id === currentUserId);
     const roleLabel = myMember?.role || "Thành viên";
     const newRes: SharedResource = {
@@ -647,16 +631,34 @@ export default function GroupScreen() {
         summary_detailed: newRes.summaryDetailed,
         created_at: newRes.createdAt,
       });
-    } catch {}
-    const exists = activeGroup.resources.some((r) => r.id === doc.id);
-    if (!exists) {
-      const updatedGroups = groups.map((g) =>
-        g.id === activeGroup.id ? { ...g, resources: [newRes, ...g.resources] } : g
-      );
-      await persistGroups(updatedGroups);
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        const msg =
+          err?.response?.data?.detail ||
+          "Tài liệu này đã được chia sẻ vào nhóm khác và không thể chia sẻ tiếp!";
+        await markDocumentShared(doc.id, {
+          groupId: activeGroup.id,
+          groupCode: activeGroup.code,
+          groupName: activeGroup.name,
+          sharedAt: new Date().toISOString(),
+        });
+        showToast(msg);
+        return;
+      }
     }
+
+    const updatedGroups = groups.map((g) =>
+      g.id === activeGroup.id ? { ...g, resources: [newRes, ...g.resources] } : g
+    );
+    await persistGroups(updatedGroups);
+    await markDocumentShared(doc.id, {
+      groupId: activeGroup.id,
+      groupCode: activeGroup.code,
+      groupName: activeGroup.name,
+      sharedAt: new Date().toISOString(),
+    });
     setShowShareDocModal(false);
-    showToast(`Đã chia sẻ "${doc.title}" vào kho tài nguyên nhóm!`);
+    showToast(`Đã chia sẻ "${doc.title}" vào nhóm (đã khóa chia sẻ tiếp)!`);
   };
 
   return (
@@ -746,17 +748,15 @@ export default function GroupScreen() {
                 <Pressable
                   key={grp.id}
                   onPress={() => setSelectedGroupId(grp.id)}
-                  className={`px-3.5 py-2 rounded-xl border flex-row items-center ${
-                    isSelected
+                  className={`px-3.5 py-2 rounded-xl border flex-row items-center ${isSelected
                       ? "bg-indigo-600 border-indigo-600"
                       : "bg-white border-slate-200"
-                  }`}
+                    }`}
                 >
                   <Users size={13} color={isSelected ? "#FFFFFF" : "#64748B"} />
                   <Text
-                    className={`text-xs font-bold ml-1.5 ${
-                      isSelected ? "text-white" : "text-slate-700"
-                    }`}
+                    className={`text-xs font-bold ml-1.5 ${isSelected ? "text-white" : "text-slate-700"
+                      }`}
                   >
                     {formatGroupTitle(grp.name, grp.code)}
                   </Text>
@@ -1000,9 +1000,8 @@ export default function GroupScreen() {
                       {/* Offline Save Button */}
                       <TouchableOpacity
                         onPress={() => handleSaveOffline(res)}
-                        className={`py-2 rounded-xl items-center flex-row justify-center ${
-                          isSavedOffline ? "bg-emerald-50" : "bg-slate-50"
-                        }`}
+                        className={`py-2 rounded-xl items-center flex-row justify-center ${isSavedOffline ? "bg-emerald-50" : "bg-slate-50"
+                          }`}
                       >
                         {isSavedOffline ? (
                           <>
@@ -1040,9 +1039,8 @@ export default function GroupScreen() {
               <TouchableOpacity
                 onPress={handleCreateGroupBattle}
                 disabled={creatingBattle}
-                className={`py-4 rounded-2xl flex-row items-center justify-center shadow-md shadow-indigo-200 mb-3 ${
-                  creatingBattle ? "bg-indigo-400" : "bg-indigo-600 active:bg-indigo-700"
-                }`}
+                className={`py-4 rounded-2xl flex-row items-center justify-center shadow-md shadow-indigo-200 mb-3 ${creatingBattle ? "bg-indigo-400" : "bg-indigo-600 active:bg-indigo-700"
+                  }`}
               >
                 {creatingBattle ? (
                   <>
@@ -1317,25 +1315,60 @@ export default function GroupScreen() {
                 </TouchableOpacity>
               </View>
             ) : (
-              <ScrollView style={{ maxHeight: 260 }}>
-                {myDocuments.map((doc) => (
-                  <TouchableOpacity
-                    key={doc.id}
-                    onPress={() => handleSharePersonalDocToGroup(doc)}
-                    className="flex-row items-center justify-between py-3 border-b border-slate-100"
-                  >
-                    <View className="flex-row items-center flex-1 mr-2">
-                      <FileText size={18} color="#4F46E5" />
-                      <Text
-                        className="text-xs font-semibold text-slate-800 ml-2 flex-1"
-                        numberOfLines={1}
-                      >
-                        {doc.title}
-                      </Text>
-                    </View>
-                    <Text className="text-[11px] font-bold text-indigo-600">Chia sẻ →</Text>
-                  </TouchableOpacity>
-                ))}
+              <ScrollView style={{ maxHeight: 280 }}>
+                {myDocuments.map((doc) => {
+                  const sharedMeta = sharedByDocId[doc.id];
+                  const inCurrentGroup = Boolean(
+                    activeGroup?.resources.some((r) => r.id === doc.id)
+                  );
+                  const isAlreadyShared = Boolean(sharedMeta || inCurrentGroup);
+
+                  return (
+                    <TouchableOpacity
+                      key={doc.id}
+                      disabled={isAlreadyShared}
+                      onPress={() => handleSharePersonalDocToGroup(doc)}
+                      style={{ opacity: isAlreadyShared ? 0.65 : 1 }}
+                      className="flex-row items-center justify-between py-3 border-b border-slate-100"
+                    >
+                      <View className="flex-row items-center flex-1 mr-2">
+                        <FileText
+                          size={18}
+                          color={isAlreadyShared ? "#10B981" : "#4F46E5"}
+                        />
+                        <View className="ml-2 flex-1">
+                          <Text
+                            className="text-xs font-semibold text-slate-800"
+                            numberOfLines={1}
+                          >
+                            {doc.title}
+                          </Text>
+                          {isAlreadyShared ? (
+                            <Text className="text-[10px] text-emerald-700 mt-0.5">
+                              {sharedMeta
+                                ? `Đã chia sẻ vào ${sharedMeta.groupCode} • Không thể chia sẻ tiếp`
+                                : "Đã có trong nhóm này • Không thể chia sẻ tiếp"}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+                      {isAlreadyShared ? (
+                        <View className="flex-row items-center bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                          <CheckCircle size={12} color="#059669" />
+                          <Text className="text-[10px] font-bold text-emerald-700 ml-1">
+                            Đã chia sẻ
+                          </Text>
+                        </View>
+                      ) : (
+                        <View className="bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                          <Text className="text-[11px] font-bold text-indigo-600">
+                            Chia sẻ →
+                          </Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             )}
           </View>

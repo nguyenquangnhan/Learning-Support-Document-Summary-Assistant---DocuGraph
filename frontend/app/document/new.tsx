@@ -8,6 +8,7 @@ import { X, UploadCloud, CheckCircle2, Lock, Clock, FileText, ChevronRight, Tras
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
+import { useSharedDocsStore } from '../../stores/sharedDocsStore';
 import { sl } from '../../src/core/di/injection_container';
 import { DocumentModel } from '../../src/features/documents/data/models/document_model';
 
@@ -20,6 +21,7 @@ export default function NewDocumentScreen() {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
+  const { sharedByDocId, unmarkDocumentShared } = useSharedDocsStore();
   const [selectedFile, setSelectedFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [summaryType, setSummaryType] = useState<SummaryType>('detailed');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -516,7 +518,7 @@ export default function NewDocumentScreen() {
                         {doc.title}
                       </Text>
                       <Text className="text-[10px] text-slate-400 mt-0.5">
-                        {doc.numPages} trang • Đã xử lý hoàn tất
+                        {doc.numPages} trang • {sharedByDocId[doc.id] ? `✓ Đã chia sẻ (${sharedByDocId[doc.id].groupCode})` : 'Chưa chia sẻ'}
                       </Text>
                     </View>
                   </TouchableOpacity>
@@ -527,6 +529,7 @@ export default function NewDocumentScreen() {
                           await api.delete(`/documents/${doc.id}`);
                         } catch {}
                         await sl.documentLocalDataSource.removeCachedDocument(doc.id);
+                        await unmarkDocumentShared(doc.id);
                         await queryClient.invalidateQueries({ queryKey: ['documents'] });
                       }}
                       className="p-1.5 bg-red-50 rounded-lg border border-red-200"

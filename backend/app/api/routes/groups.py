@@ -287,29 +287,36 @@ async def share_resource_to_group(code: str, req: ShareResourceReq):
     if not group:
         raise HTTPException(status_code=404, detail="Nhóm không tồn tại")
 
-    if not any(r["id"] == req.id for r in group["resources"]):
-        group["resources"].insert(
-            0,
-            {
-                "id": req.id,
-                "title": req.title,
-                "fileType": req.file_type,
-                "numPages": req.num_pages,
-                "uploadedBy": req.uploaded_by,
-                "summaryTldr": req.summary_tldr,
-                "summaryDetailed": req.summary_detailed,
-                "createdAt": req.created_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            },
-        )
-        group["updated_at"] = time.time()
-        group["last_event"] = {
-            "id": str(uuid.uuid4()),
-            "type": "resource_shared",
-            "actor_id": req.uploaded_by,
-            "actor_name": req.uploaded_by,
-            "message": f"📚 {req.uploaded_by} vừa chia sẻ tài liệu \"{req.title}\" vào nhóm!",
-            "timestamp": time.time(),
-        }
+    # Kiểm tra tài liệu đã từng được chia sẻ vào nhóm này hoặc nhóm khác chưa
+    for other_code, other_group in LIVE_GROUPS.items():
+        if any(r["id"] == req.id for r in other_group.get("resources", [])):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Tài liệu này đã được chia sẻ vào nhóm {other_group.get('name', other_code)} ({other_code}) và không thể chia sẻ tiếp.",
+            )
+
+    group["resources"].insert(
+        0,
+        {
+            "id": req.id,
+            "title": req.title,
+            "fileType": req.file_type,
+            "numPages": req.num_pages,
+            "uploadedBy": req.uploaded_by,
+            "summaryTldr": req.summary_tldr,
+            "summaryDetailed": req.summary_detailed,
+            "createdAt": req.created_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        },
+    )
+    group["updated_at"] = time.time()
+    group["last_event"] = {
+        "id": str(uuid.uuid4()),
+        "type": "resource_shared",
+        "actor_id": req.uploaded_by,
+        "actor_name": req.uploaded_by,
+        "message": f"📚 {req.uploaded_by} vừa chia sẻ tài liệu \"{req.title}\" vào nhóm!",
+        "timestamp": time.time(),
+    }
     return group
 
 

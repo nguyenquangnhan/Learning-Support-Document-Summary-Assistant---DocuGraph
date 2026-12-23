@@ -7,6 +7,7 @@ import React, { useState } from "react";
 import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Share } from "react-native";
 import {
   ArrowLeft,
+  CheckCircle2,
   Volume2,
   Share2,
   ExternalLink,
@@ -19,12 +20,14 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { sl } from "../../src/core/di/injection_container";
 import { useThemeStore } from "../../stores/themeStore";
+import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 
 export default function DocumentSummaryScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
+  const sharedMeta = useSharedDocsStore((state) => (id ? state.sharedByDocId[String(id)] : undefined));
 
   const { data: doc, isLoading } = useQuery({
     queryKey: ["document", id],
@@ -246,10 +249,28 @@ export default function DocumentSummaryScreen() {
 
         <Text
           style={{ color: isDarkMode ? "#F8FAFC" : "#0F172A" }}
-          className="text-xl font-black leading-tight mb-4"
+          className="text-xl font-black leading-tight mb-3"
         >
           {title}
         </Text>
+
+        {sharedMeta ? (
+          <View
+            style={{
+              backgroundColor: isDarkMode ? "#064E3B" : "#ECFDF5",
+              borderColor: isDarkMode ? "#10B981" : "#A7F3D0",
+            }}
+            className="flex-row items-center border rounded-xl px-3 py-2 mb-4"
+          >
+            <CheckCircle2 size={15} color={isDarkMode ? "#34D399" : "#059669"} />
+            <Text
+              style={{ color: isDarkMode ? "#A7F3D0" : "#065F46" }}
+              className="text-xs font-bold ml-2 flex-1"
+            >
+              Đã chia sẻ vào nhóm {sharedMeta.groupName} ({sharedMeta.groupCode}) • Không thể chia sẻ tiếp
+            </Text>
+          </View>
+        ) : null}
 
         {/* Summary text content */}
         <View

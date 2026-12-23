@@ -23,6 +23,7 @@ import {
   Moon,
   Plus,
   Search,
+  Share2,
   SlidersHorizontal,
   Sun,
   Trash2,
@@ -31,6 +32,7 @@ import { api } from "../../lib/api";
 import { sl } from "../../src/core/di/injection_container";
 import { useAuthStore } from "../../stores/authStore";
 import { useThemeStore } from "../../stores/themeStore";
+import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 import type { DocumentItem } from "../../stores/documentStore";
 
 type FilterType = "all" | "textbook" | "mindmap" | "quiz";
@@ -47,6 +49,7 @@ export default function HomeScreen() {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const { isDarkMode, toggleDarkMode } = useThemeStore();
+  const { sharedByDocId, unmarkDocumentShared } = useSharedDocsStore();
   const displayName = user?.full_name?.trim() || "Minh";
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -65,6 +68,7 @@ export default function HomeScreen() {
         // Also allow deleting offline-only cached documents
       }
       await sl.documentLocalDataSource.removeCachedDocument(docToDelete.id);
+      await unmarkDocumentShared(docToDelete.id);
       await queryClient.invalidateQueries({ queryKey: ["documents"] });
       setDocToDelete(null);
       refetch();
@@ -424,7 +428,7 @@ export default function HomeScreen() {
                   </View>
 
                   {/* Badges tính năng bên dưới card */}
-                  <View style={styles.badgeRow}>
+                  <View style={[styles.badgeRow, { flexWrap: "wrap" }]}>
                     {isPdf ? (
                       <>
                         <View style={styles.purpleTag}>
@@ -442,6 +446,32 @@ export default function HomeScreen() {
                         <Text style={styles.blueTagText}>Quiz sẵn sàng</Text>
                       </View>
                     )}
+                    {sharedByDocId[doc.id] ? (
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 6,
+                          backgroundColor: isDarkMode ? "#064E3B" : "#ECFDF5",
+                          borderWidth: 1,
+                          borderColor: isDarkMode ? "#10B981" : "#A7F3D0",
+                        }}
+                      >
+                        <Share2 size={11} color="#059669" />
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            fontWeight: "700",
+                            color: isDarkMode ? "#6EE7B7" : "#047857",
+                          }}
+                        >
+                          Đã chia sẻ • {sharedByDocId[doc.id].groupCode}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                 </Pressable>
               );
