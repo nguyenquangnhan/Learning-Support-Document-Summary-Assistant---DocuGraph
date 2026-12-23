@@ -224,42 +224,28 @@ export default function GroupScreen() {
 
     const syncAndPollGroup = async () => {
       try {
-        // Đảm bảo nhóm kèm toàn bộ tài liệu nhóm (groupResources) được đồng bộ lên server cho mọi thành viên
-        const payloadToSync: StudyGroup = {
-          ...activeGroup,
-          resources: groupResources,
-        };
-        const res = await api.post(`/groups/${code}/sync`, payloadToSync);
-        const remoteGroup: StudyGroup = res.data;
-        if (!isMounted || !remoteGroup || !Array.isArray(remoteGroup.members)) return;
-
-        // Tự động nạp các tài liệu chung của nhóm vào bộ nhớ đệm (Local Cache SSOT)
-        // để thành viên khác bấm "Xem Tóm tắt" / "Hỏi AI" đọc được ngay lập tức
-        for (const r of remoteGroup.resources || []) {
-          try {
-            const cachedModel = new DocumentModel({
-              id: r.id,
-              title: r.title,
-              fileType: r.fileType || "PDF",
-              fileSize: 1024 * 120,
-              numPages: r.numPages || 1,
-              status: "ready",
-              summaryTldr:
-                r.summaryTldr ||
-                `Tóm tắt tài liệu nhóm "${r.title}" (Chia sẻ bởi ${r.uploadedBy}).`,
-              summaryDetailed:
-                r.summaryDetailed ||
-                r.summaryTldr ||
-                `### Tài nguyên học tập chung của nhóm ${remoteGroup.name}\n• Tài liệu: ${r.title}\n• Người đăng: ${r.uploadedBy}`,
-              createdAt: r.createdAt || new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-              isOfflinePending: false,
+        // Chỉ gửi metadata nhóm & thành viên (KHÔNG tự động đẩy tài liệu cá nhân lên server)
+        // Tài liệu CHỈ được đưa vào nhóm khi người dùng chủ động bấm nút Chia sẻ (POST /groups/{code}/resources)
+        let remoteGroup: StudyGroup | null = null;
+        try {
+          const getRes = await api.get(`/groups/${code}`);
+          remoteGroup = getRes.data;
+        } catch (err: any) {
+          if (err?.response?.status === 404) {
+            const syncRes = await api.post(`/groups/${code}/sync`, {
+              id: activeGroup.id,
+              name: activeGroup.name,
+              code: activeGroup.code,
+              isPrivate: activeGroup.isPrivate,
+              members: activeGroup.members,
+              resources: [],
             });
-            await sl.documentLocalDataSource.upsertCachedDocument(cachedModel);
-          } catch {
-            // ignore cache error
+            remoteGroup = syncRes.data;
+          } else {
+            throw err;
           }
         }
+        if (!isMounted || !remoteGroup || !Array.isArray(remoteGroup.members)) return;
 
         // Kiểm tra xem có thành viên mới nào vừa tham gia không
         const knownSet = knownMemberIdsRef.current[code] || new Set<string>();
@@ -960,7 +946,18 @@ export default function GroupScreen() {
                       {/* Action Buttons: Xem Tóm tắt, Xem Mindmap, Hỏi AI */}
                       <View className="flex-row gap-2 mb-3">
                         <TouchableOpacity
-                          onPress={() => router.push(`/document/${res.id}`)}
+                          onPress={() =>
+                            router.push({
+                              pathname: "/document/[id]",
+                              params: {
+                                id: res.id,
+                                sharedTitle: res.title,
+                                sharedTldr: res.summaryTldr || "",
+                                sharedDetailed: res.summaryDetailed || "",
+                                sharedPages: String(res.numPages || 1),
+                              },
+                            })
+                          }
                           className="flex-1 bg-indigo-50 py-2.5 rounded-xl flex-row items-center justify-center border border-indigo-100"
                         >
                           <Eye size={14} color="#4F46E5" />

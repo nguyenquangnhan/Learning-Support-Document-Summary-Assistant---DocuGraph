@@ -183,7 +183,8 @@ async def sync_existing_group(code: str, payload: dict):
             "updated_at": time.time(),
             "last_event": None,
             "members": incoming_members,
-            "resources": payload.get("resources", []),
+            # Không tự động lấy tài liệu cá nhân từ client; chỉ tài liệu chủ động share qua POST /resources mới được vào nhóm
+            "resources": [],
         }
         return LIVE_GROUPS[clean_code]
 
@@ -221,13 +222,8 @@ async def sync_existing_group(code: str, payload: dict):
                 for em in existing["members"]:
                     em["role"] = "Trưởng nhóm" if em.get("id") == mid else "Thành viên"
 
-    # Merge shared resources
-    existing_res_ids = {r["id"] for r in existing["resources"]}
-    for r in payload.get("resources", []):
-        if r.get("id") and r["id"] not in existing_res_ids:
-            existing["resources"].insert(0, r)
-            existing_res_ids.add(r["id"])
-
+    # QUAN TRỌNG: KHÔNG tự động merge payload["resources"] từ client vào nhóm!
+    # Tài liệu CHỈ được phép thêm vào nhóm khi thành viên chủ động bấm nút Chia sẻ (POST /{code}/resources).
     return existing
 
 

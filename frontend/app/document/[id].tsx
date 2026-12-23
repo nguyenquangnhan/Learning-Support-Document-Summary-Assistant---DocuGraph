@@ -24,13 +24,19 @@ import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 
 export default function DocumentSummaryScreen() {
   const router = useRouter();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, sharedTitle, sharedTldr, sharedDetailed, sharedPages } = useLocalSearchParams<{
+    id: string;
+    sharedTitle?: string;
+    sharedTldr?: string;
+    sharedDetailed?: string;
+    sharedPages?: string;
+  }>();
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
   const sharedMeta = useSharedDocsStore((state) => (id ? state.sharedByDocId[String(id)] : undefined));
 
   const { data: doc, isLoading } = useQuery({
-    queryKey: ["document", id],
+    queryKey: ["document", id, sharedTitle || ""],
     queryFn: async () => {
       if (!id || id === "doc-123" || id === "1" || id === "2") {
         return {
@@ -54,13 +60,17 @@ export default function DocumentSummaryScreen() {
       return resultEither.fold(
         () => ({
           id,
-          title: "Tài liệu Học tập (Bộ nhớ đệm Offline)",
-          numPages: 1,
-          isOfflinePending: true,
-          ocrLatencyMs: 16.4,
-          ocrConfidence: 0.95,
-          summaryTldr: "Bản tóm tắt được truy xuất từ bộ nhớ đệm ngoại tuyến (Offline Local Cache).",
+          title: sharedTitle || "Tài liệu Học tập (Bộ nhớ đệm Offline)",
+          numPages: Number(sharedPages) || 1,
+          isOfflinePending: !sharedTitle,
+          ocrLatencyMs: sharedTitle ? undefined : 16.4,
+          ocrConfidence: sharedTitle ? undefined : 0.95,
+          summaryTldr:
+            sharedTldr ||
+            "Bản tóm tắt được truy xuất từ tài liệu chia sẻ trong nhóm học tập.",
           summaryDetailed:
+            sharedDetailed ||
+            sharedTldr ||
             "### Nội dung lưu trữ ngoại tuyến:\n• Dữ liệu đã được lưu cục bộ theo kiến trúc Offline-First.\n• Sẵn sàng đồng bộ tự động (Last-Write-Wins) khi thiết bị kết nối mạng.",
         }),
         (entity) => ({
