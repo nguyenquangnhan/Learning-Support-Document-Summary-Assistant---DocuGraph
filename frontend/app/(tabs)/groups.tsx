@@ -213,6 +213,12 @@ export default function GroupScreen() {
 
   const activeGroup = groups.find((g) => g.id === selectedGroupId) || groups[0];
 
+  const isCurrentUserHost = React.useMemo(() => {
+    if (!activeGroup) return false;
+    const me = activeGroup.members.find((m) => m.id === currentUserId);
+    return me?.role === "Trưởng nhóm";
+  }, [activeGroup, currentUserId]);
+
   // Chỉ hiển thị các tài liệu THỰC SỰ đã được chia sẻ vào nhóm (không tự động lấy tài liệu cá nhân chưa chia sẻ)
   const groupResources: SharedResource[] = React.useMemo(() => {
     if (!activeGroup) return [];
@@ -239,7 +245,29 @@ export default function GroupScreen() {
           const getRes = await api.get(`/groups/${code}`);
           remoteGroup = getRes.data;
         } catch (err: any) {
-          if (err?.response?.status === 404) {
+          const status = err?.response?.status;
+          // Nếu nhóm đã bị Trưởng nhóm giải tán (410 Gone) HOẶC Thành viên thấy nhóm không còn tồn tại (404)
+          // -> tự động xóa nhóm khỏi máy thành viên và hủy liên kết tài liệu đã chia sẻ!
+          if (status === 410 || (status === 404 && !isCurrentUserHost)) {
+            if (!isMounted) return;
+            const deletedGroupId = activeGroup.id;
+            const deletedGroupName = activeGroup.name;
+            await unlinkGroupFromAllDocuments(deletedGroupId, code);
+            setGroups((prev) => {
+              const remaining = prev.filter(
+                (g) => g.id !== deletedGroupId && g.code.toUpperCase() !== code
+              );
+              const storageKey = `${STORAGE_KEY_GROUPS}_${user?.id || "guest"}`;
+              AsyncStorage.setItem(storageKey, JSON.stringify(remaining)).catch(() => { });
+              setSelectedGroupId(remaining[0]?.id || "");
+              return remaining;
+            });
+            showToast(`⚠️ Nhóm "${deletedGroupName}" (${code}) đã bị Trưởng nhóm giải tán!`);
+            return;
+          }
+
+          // Chỉ Trưởng nhóm mới được tự đồng bộ lại nhóm nếu Render vừa restart (404 nhưng chưa bị xóa)
+          if (status === 404 && isCurrentUserHost) {
             const syncRes = await api.post(`/groups/${code}/sync`, {
               id: activeGroup.id,
               name: activeGroup.name,
@@ -254,6 +282,25 @@ export default function GroupScreen() {
           }
         }
         if (!isMounted || !remoteGroup || !Array.isArray(remoteGroup.members)) return;
+
+        // Nếu tài khoản hiện tại vừa bị Trưởng nhóm xóa khỏi danh sách thành viên -> tự rời nhóm luôn
+        const stillInGroup = remoteGroup.members.some((m) => m.id === currentUserId);
+        if (!stillInGroup && !isCurrentUserHost) {
+          const removedGroupId = activeGroup.id;
+          const removedGroupName = activeGroup.name;
+          await unlinkGroupFromAllDocuments(removedGroupId, code);
+          setGroups((prev) => {
+            const remaining = prev.filter(
+              (g) => g.id !== removedGroupId && g.code.toUpperCase() !== code
+            );
+            const storageKey = `${STORAGE_KEY_GROUPS}_${user?.id || "guest"}`;
+            AsyncStorage.setItem(storageKey, JSON.stringify(remaining)).catch(() => { });
+            setSelectedGroupId(remaining[0]?.id || "");
+            return remaining;
+          });
+          showToast(`Bạn không còn là thành viên của nhóm "${removedGroupName}".`);
+          return;
+        }
 
         // Kiểm tra xem có thành viên mới nào vừa tham gia không
         const knownSet = knownMemberIdsRef.current[code] || new Set<string>();
@@ -332,7 +379,7 @@ export default function GroupScreen() {
       isMounted = false;
       clearInterval(timer);
     };
-  }, [activeGroup?.code, activeGroup?.members.length, groupResources.length, currentUserId]);
+  }, [activeGroup?.code, activeGroup?.members.length, groupResources.length, currentUserId, isCurrentUserHost]);
 
   // Tạo phòng Đấu trí Trắc nghiệm cho nhóm
   const handleCreateGroupBattle = async () => {
@@ -546,21 +593,29 @@ export default function GroupScreen() {
     showToast("Đã xóa thành viên khỏi nhóm.");
   };
 
-  // 5b. Delete Active Study Group (tự động hủy liên kết & xóa note "Đã chia sẻ" của nhóm bị xóa)
+  // 5b. Delete (Trưởng nhóm giải tán cho mọi người) hoặc Leave (Thành viên tự rời nhóm)
   const handleDeleteActiveGroup = async () => {
     if (!activeGroup) return;
     const deletedId = activeGroup.id;
     const deletedCode = activeGroup.code;
     const deletedName = activeGroup.name;
     try {
-      await api.delete(`/groups/${deletedCode}`);
+      if (isCurrentUserHost) {
+        await api.delete(`/groups/${deletedCode}`);
+      } else {
+        await api.delete(`/groups/${deletedCode}/members/${currentUserId}`);
+      }
     } catch { }
     await unlinkGroupFromAllDocuments(deletedId, deletedCode);
     const remaining = groups.filter((g) => g.id !== deletedId);
     await persistGroups(remaining);
     setSelectedGroupId(remaining[0]?.id || "");
     setShowDeleteGroupModal(false);
-    showToast(`Đã xóa nhóm "${deletedName}" và hủy liên kết tài liệu đã chia sẻ!`);
+    showToast(
+      isCurrentUserHost
+        ? `Đã giải tán nhóm "${deletedName}" cho toàn bộ thành viên!`
+        : `Bạn đã rời khỏi nhóm "${deletedName}".`
+    );
   };
 
   // 6. Save Shared Document for Offline Learning (SSOT Local Cache)
@@ -840,7 +895,9 @@ export default function GroupScreen() {
                   className="flex-row items-center bg-red-50 border border-red-200 px-3 py-2 rounded-xl"
                 >
                   <Trash2 size={14} color="#EF4444" />
-                  <Text className="text-xs font-bold text-red-600 ml-1">Xóa nhóm</Text>
+                  <Text className="text-xs font-bold text-red-600 ml-1">
+                    {isCurrentUserHost ? "Xóa nhóm" : "Rời nhóm"}
+                  </Text>
                 </TouchableOpacity>
               </View>
 
@@ -1450,14 +1507,26 @@ export default function GroupScreen() {
         <View className="flex-1 bg-slate-900/55 justify-center items-center p-5">
           <View className="bg-white w-full max-w-[360px] rounded-2xl p-5 border border-slate-200">
             <Text className="text-base font-bold text-slate-900 mb-2">
-              Xóa nhóm học tập?
+              {isCurrentUserHost ? "Giải tán nhóm học tập?" : "Rời khỏi nhóm học tập?"}
             </Text>
             <Text className="text-xs text-slate-500 leading-5 mb-4">
-              Bạn có chắc chắn muốn xóa nhóm{" "}
-              <Text className="font-bold text-slate-800">
-                "{activeGroup?.name}"
-              </Text>{" "}
-              (Mã: {activeGroup?.code}) không? Các tài liệu cá nhân trong Tủ sách của bạn vẫn được giữ nguyên.
+              {isCurrentUserHost ? (
+                <>
+                  Bạn có chắc chắn muốn giải tán nhóm{" "}
+                  <Text className="font-bold text-slate-800">
+                    "{activeGroup?.name}"
+                  </Text>{" "}
+                  (Mã: {activeGroup?.code})? Nhóm sẽ bị xóa trên máy của tất cả thành viên và tự động hủy liên kết tài liệu đã chia sẻ.
+                </>
+              ) : (
+                <>
+                  Bạn có chắc chắn muốn rời khỏi nhóm{" "}
+                  <Text className="font-bold text-slate-800">
+                    "{activeGroup?.name}"
+                  </Text>{" "}
+                  (Mã: {activeGroup?.code})? Các tài liệu cá nhân trong Tủ sách của bạn vẫn được giữ nguyên.
+                </>
+              )}
             </Text>
             <View className="flex-row gap-2.5">
               <TouchableOpacity
@@ -1470,7 +1539,9 @@ export default function GroupScreen() {
                 onPress={handleDeleteActiveGroup}
                 className="flex-1 py-3 rounded-xl bg-red-600 items-center"
               >
-                <Text className="text-xs font-bold text-white">Xóa nhóm ngay</Text>
+                <Text className="text-xs font-bold text-white">
+                  {isCurrentUserHost ? "Giải tán nhóm" : "Rời nhóm ngay"}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

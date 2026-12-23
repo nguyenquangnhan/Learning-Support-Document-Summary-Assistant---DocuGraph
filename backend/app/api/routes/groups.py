@@ -48,6 +48,8 @@ class ShareResourceReq(BaseModel):
 
 # In-memory live registry of study groups keyed by uppercase 6-char code
 LIVE_GROUPS: dict[str, dict] = {}
+# Tombstone registry of groups explicitly deleted by host (prevents members from resurrecting deleted groups)
+DELETED_GROUPS: dict[str, dict] = {}
 
 
 def _generate_code() -> str:
@@ -72,6 +74,12 @@ async def list_user_groups(user_id: str | None = None):
 @router.get("/{code}")
 async def get_group_by_code(code: str):
     clean_code = code.strip().upper()
+    if clean_code in DELETED_GROUPS:
+        deleted_info = DELETED_GROUPS[clean_code]
+        raise HTTPException(
+            status_code=410,
+            detail=f"Nhóm \"{deleted_info.get('name', clean_code)}\" đã bị Trưởng nhóm giải tán.",
+        )
     group = LIVE_GROUPS.get(clean_code)
     if not group:
         raise HTTPException(status_code=404, detail="Không tìm thấy nhóm học tập này")
@@ -108,6 +116,7 @@ async def create_group(req: CreateStudyGroupReq):
         ],
         "resources": [],
     }
+    DELETED_GROUPS.pop(code, None)
     LIVE_GROUPS[code] = group
     return group
 
@@ -117,6 +126,8 @@ async def join_group(req: JoinStudyGroupReq):
     code = req.code.strip().upper()
     if not code:
         raise HTTPException(status_code=400, detail="Mã nhóm không hợp lệ")
+    if code in DELETED_GROUPS:
+        raise HTTPException(status_code=410, detail="Nhóm học tập này đã bị Trưởng nhóm giải tán.")
 
     now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     group = LIVE_GROUPS.get(code)
@@ -168,8 +179,14 @@ async def join_group(req: JoinStudyGroupReq):
 
 @router.post("/{code}/sync")
 async def sync_existing_group(code: str, payload: dict):
-    """Allows a client that already has a local group (e.g. default group VKU23S) to register/merge it on server."""
+    """Allows a host to re-register an existing group on server; refuses to resurrect deleted groups."""
     clean_code = code.strip().upper()
+    if clean_code in DELETED_GROUPS:
+        deleted_info = DELETED_GROUPS[clean_code]
+        raise HTTPException(
+            status_code=410,
+            detail=f"Nhóm \"{deleted_info.get('name', clean_code)}\" đã bị Trưởng nhóm giải tán.",
+        )
     existing = LIVE_GROUPS.get(clean_code)
     incoming_name = (payload.get("name") or "").strip()
     incoming_members = payload.get("members", []) or []
@@ -341,5 +358,10 @@ async def remove_resource_from_group(code: str, resource_id: str):
 @router.delete("/{code}")
 async def delete_group_by_code(code: str):
     clean_code = code.strip().upper()
-    LIVE_GROUPS.pop(clean_code, None)
+    removed = LIVE_GROUPS.pop(clean_code, None)
+    DELETED_GROUPS[clean_code] = {
+        "code": clean_code,
+        "name": removed.get("name", clean_code) if removed else clean_code,
+        "deleted_at": time.time(),
+    }
     return {"status": "deleted", "code": clean_code}
