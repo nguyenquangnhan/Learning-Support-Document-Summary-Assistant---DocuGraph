@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, ScrollView, Alert } from 'react-native';
 import { ArrowLeft, Sparkles, X, BookOpen, RefreshCw, Layers, GitFork } from 'lucide-react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { sl } from '../../src/core/di/injection_container';
+import { useSharedDocsStore } from '../../stores/sharedDocsStore';
 import { GraphCanvas, CanvasNode, CanvasEdge } from '../../components/graph/GraphCanvas';
 
 export default function GraphScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { documentId } = useLocalSearchParams<{ documentId?: string }>();
+  const params = useLocalSearchParams<{ documentId?: string | string[] }>();
+  const documentId = Array.isArray(params.documentId) ? params.documentId[0] : params.documentId;
   const [activeTab, setActiveTab] = useState<'mindmap' | 'graph'>('mindmap');
   const [selectedNode, setSelectedNode] = useState<CanvasNode | null>(null);
   const [currentDocId, setCurrentDocId] = useState<string | null>(documentId || null);
+
+  useEffect(() => {
+    if (documentId) {
+      setCurrentDocId(documentId);
+      setSelectedNode(null);
+    }
+  }, [documentId]);
 
   // 1. Fetch available user documents for selection
   const { data: documents = [] } = useQuery({
@@ -29,7 +38,11 @@ export default function GraphScreen() {
 
   // Effective Document ID
   const effectiveDocId = currentDocId || (documents.length > 0 ? documents[0].id : null);
+  const previewResource = useSharedDocsStore((state) =>
+    effectiveDocId ? state.previewResourceById[String(effectiveDocId)] : undefined
+  );
   const currentDoc = documents.find((d) => d.id === effectiveDocId);
+  const currentDocTitle = currentDoc?.title || previewResource?.title;
 
   // 2. Fetch Graph / Mindmap Data based on activeTab
   const { data: graphData, isLoading, refetch } = useQuery({
@@ -85,7 +98,7 @@ export default function GraphScreen() {
               KHÔNG GIAN KIẾN THỨC • NEO4J GRAPH
             </Text>
             <Text className="text-sm font-bold text-white" numberOfLines={1}>
-              {currentDoc?.title || (effectiveDocId ? "Đồ thị tài liệu" : "Đồ thị tổng quan")}
+              {currentDocTitle || (effectiveDocId ? "Đồ thị tài liệu" : "Đồ thị tổng quan")}
             </Text>
           </View>
         </View>
@@ -109,10 +122,34 @@ export default function GraphScreen() {
         )}
       </View>
 
-      {/* Horizontal Document Switcher Chips (if user has multiple documents) */}
-      {documents.length > 1 && (
+      {/* Horizontal Document Switcher Chips (if user has multiple documents or viewing a shared group doc) */}
+      {(documents.length > 1 || (previewResource && !documents.some((d) => d.id === previewResource.id))) && (
         <View className="bg-slate-950/70 border-b border-slate-800/80 py-2 px-3">
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row">
+            {previewResource && !documents.some((d) => d.id === previewResource.id) && (
+              <TouchableOpacity
+                key={`shared_${previewResource.id}`}
+                onPress={() => {
+                  setCurrentDocId(previewResource.id);
+                  setSelectedNode(null);
+                }}
+                className={`mr-2 px-3 py-1.5 rounded-xl border flex-row items-center ${
+                  previewResource.id === effectiveDocId
+                    ? 'bg-indigo-600/30 border-indigo-500'
+                    : 'bg-slate-800/60 border-slate-700/60'
+                }`}
+              >
+                <BookOpen size={12} color={previewResource.id === effectiveDocId ? '#A5B4FC' : '#94A3B8'} className="mr-1.5" />
+                <Text
+                  numberOfLines={1}
+                  className={`text-xs max-w-[160px] font-medium ${
+                    previewResource.id === effectiveDocId ? 'text-indigo-200 font-bold' : 'text-slate-400'
+                  }`}
+                >
+                  [Nhóm] {previewResource.title}
+                </Text>
+              </TouchableOpacity>
+            )}
             {documents.map((doc) => {
               const isSelected = doc.id === effectiveDocId;
               return (

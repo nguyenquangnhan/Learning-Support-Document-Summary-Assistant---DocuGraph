@@ -16,6 +16,7 @@ import { useLocalSearchParams } from "expo-router";
 import { Send, Sparkles, BookOpen, User, Bot, FileCheck2 } from "lucide-react-native";
 import { sl } from "../../src/core/di/injection_container";
 import { DocumentEntity } from "../../src/features/documents/domain/entities/document_entity";
+import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 
 interface UIMessage {
   id: string;
@@ -25,10 +26,20 @@ interface UIMessage {
 }
 
 export default function ChatScreen() {
-  const { documentId } = useLocalSearchParams<{ documentId?: string }>();
+  const params = useLocalSearchParams<{
+    documentId?: string | string[];
+    initialQuery?: string | string[];
+  }>();
+  const documentId = Array.isArray(params.documentId) ? params.documentId[0] : params.documentId;
+  const initialQuery = Array.isArray(params.initialQuery)
+    ? params.initialQuery[0]
+    : params.initialQuery;
   const [documents, setDocuments] = useState<DocumentEntity[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>(documentId || "");
   const [input, setInput] = useState("");
+  const previewResource = useSharedDocsStore((state) =>
+    selectedDocId ? state.previewResourceById[String(selectedDocId)] : undefined
+  );
   const [messages, setMessages] = useState<UIMessage[]>([
     {
       id: "m1",
@@ -45,9 +56,7 @@ export default function ChatScreen() {
         () => {},
         (docs) => {
           setDocuments(docs);
-          if (!selectedDocId && docs.length > 0) {
-            setSelectedDocId(docs[0].id);
-          }
+          setSelectedDocId((prev) => prev || (docs.length > 0 ? docs[0].id : ""));
         }
       );
     };
@@ -59,6 +68,12 @@ export default function ChatScreen() {
       setSelectedDocId(documentId);
     }
   }, [documentId]);
+
+  useEffect(() => {
+    if (initialQuery) {
+      setInput(initialQuery);
+    }
+  }, [initialQuery]);
 
   const sendMessage = async (presetQuestion?: string) => {
     const questionText = (presetQuestion ?? input).trim();
@@ -109,6 +124,30 @@ export default function ChatScreen() {
           NGỮ CẢNH TÀI LIỆU GRAPHRAG ĐANG CHỌN:
         </Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {previewResource && !documents.some((d) => d.id === previewResource.id) ? (
+            <TouchableOpacity
+              key={`shared_${previewResource.id}`}
+              onPress={() => setSelectedDocId(previewResource.id)}
+              className={`flex-row items-center px-3 py-1.5 rounded-xl mr-2 border ${
+                previewResource.id === selectedDocId
+                  ? "bg-indigo-600 border-indigo-400"
+                  : "bg-slate-900 border-slate-700"
+              }`}
+            >
+              <FileCheck2
+                size={12}
+                color={previewResource.id === selectedDocId ? "#FFFFFF" : "#94A3B8"}
+              />
+              <Text
+                className={`text-xs font-semibold ml-1.5 max-w-[180px] ${
+                  previewResource.id === selectedDocId ? "text-white" : "text-slate-300"
+                }`}
+                numberOfLines={1}
+              >
+                [Nhóm] {previewResource.title}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           {documents.length > 0 ? (
             documents.map((doc) => {
               const active = doc.id === selectedDocId;
@@ -134,14 +173,14 @@ export default function ChatScreen() {
                 </TouchableOpacity>
               );
             })
-          ) : (
+          ) : !previewResource ? (
             <View className="flex-row items-center px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700">
               <FileCheck2 size={12} color="#818CF8" />
               <Text className="text-xs text-slate-300 ml-1.5">
                 Giáo trình mặc định (Tải tài liệu lên để hỏi đáp sâu)
               </Text>
             </View>
-          )}
+          ) : null}
         </ScrollView>
       </View>
 

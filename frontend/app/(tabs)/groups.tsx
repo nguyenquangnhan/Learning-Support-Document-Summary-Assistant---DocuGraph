@@ -1095,12 +1095,21 @@ export default function GroupScreen() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                          onPress={() =>
+                          onPress={() => {
+                            setPreviewResource({
+                              id: res.id,
+                              title: res.title,
+                              fileType: res.fileType,
+                              numPages: res.numPages || 1,
+                              uploadedBy: res.uploadedBy,
+                              summaryTldr: res.summaryTldr,
+                              summaryDetailed: res.summaryDetailed,
+                            });
                             router.push({
                               pathname: "/(tabs)/graph",
                               params: { documentId: res.id },
-                            })
-                          }
+                            });
+                          }}
                           className="flex-1 bg-indigo-50 py-2.5 rounded-xl flex-row items-center justify-center border border-indigo-100"
                         >
                           <GitFork size={14} color="#4F46E5" />
@@ -1110,12 +1119,21 @@ export default function GroupScreen() {
                         </TouchableOpacity>
 
                         <TouchableOpacity
-                          onPress={() =>
+                          onPress={() => {
+                            setPreviewResource({
+                              id: res.id,
+                              title: res.title,
+                              fileType: res.fileType,
+                              numPages: res.numPages || 1,
+                              uploadedBy: res.uploadedBy,
+                              summaryTldr: res.summaryTldr,
+                              summaryDetailed: res.summaryDetailed,
+                            });
                             router.push({
                               pathname: "/(tabs)/chat",
                               params: { documentId: res.id },
-                            })
-                          }
+                            });
+                          }}
                           className="px-3 bg-indigo-50 py-2.5 rounded-xl flex-row items-center justify-center border border-indigo-100"
                         >
                           <MessageSquare size={14} color="#4F46E5" />

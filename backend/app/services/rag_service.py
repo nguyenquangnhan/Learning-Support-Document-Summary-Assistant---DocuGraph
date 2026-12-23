@@ -10,6 +10,45 @@ from sqlalchemy import select
 from app.models.document import Document, DocumentChunk
 from app.services.gemini_service import embed_text, generate_stream, generate_json, get_client
 from app.services.graph_service import query_multihop_context, get_document_graph
+from app.services.supabase_service import fetch_document_by_id_from_supabase
+
+
+async def _resolve_fallback_document_summary(
+    db: AsyncSession, document_id: str
+) -> tuple[str, str] | None:
+    """Resolve (title, summary_text) from SQLite -> Shared Study Groups -> Supabase Cloud."""
+    if not document_id:
+        return None
+    doc_res = await db.execute(select(Document).where(Document.id == document_id))
+    doc = doc_res.scalar_one_or_none()
+    if doc and (doc.summary_detailed or doc.summary_tldr):
+        parts = [p.strip() for p in [doc.summary_tldr, doc.summary_detailed] if p and p.strip()]
+        return doc.title, "\n\n".join(parts)
+
+    from app.api.routes.groups import LIVE_GROUPS
+
+    for grp in LIVE_GROUPS.values():
+        for res in grp.get("resources", []):
+            if str(res.get("id")) == document_id:
+                parts = [
+                    p.strip()
+                    for p in [res.get("summaryTldr"), res.get("summaryDetailed")]
+                    if p and p.strip()
+                ]
+                if parts:
+                    return res.get("title") or "Tài liệu chia sẻ nhóm", "\n\n".join(parts)
+
+    sb_row = await fetch_document_by_id_from_supabase(document_id, user_jwt=None)
+    if sb_row:
+        parts = [
+            p.strip()
+            for p in [sb_row.get("summary_tldr"), sb_row.get("summary_detailed")]
+            if p and p.strip()
+        ]
+        if parts:
+            return sb_row.get("title") or "Tài liệu học tập", "\n\n".join(parts)
+
+    return None
 
 
 async def extract_query_entities(query: str) -> list[str]:
@@ -57,10 +96,7 @@ async def retrieve_relevant_chunks(
     result = await db.execute(stmt)
     all_chunks = list(result.scalars().all())
     if not all_chunks:
-        # If no specific document_id matched, fetch most recent document's chunks
-        fallback_stmt = select(DocumentChunk).limit(top_k)
-        fallback_res = await db.execute(fallback_stmt)
-        return list(fallback_res.scalars().all())
+        return []
 
     if question.strip():
         q_tokens = set(re.findall(r"\w{2,}", question.lower()))
@@ -93,6 +129,18 @@ async def build_rag_context(db: AsyncSession, document_id: str, question: str):
             "text_snippet": clean_snippet[:150] + ("..." if len(clean_snippet) > 150 else ""),
         })
         context_chunks_text.append(f"[Trang {c.page_number}]: {clean_snippet}")
+
+    # Fallback cho tài liệu chia sẻ nhóm / sau khi Render reset SQLite: lấy tóm tắt từ LIVE_GROUPS hoặc Supabase Cloud
+    if not context_chunks_text:
+        fallback_doc = await _resolve_fallback_document_summary(db, document_id)
+        if fallback_doc:
+            fb_title, fb_text = fallback_doc
+            citations.append({
+                "chunk_id": f"shared-{document_id}",
+                "page_number": 1,
+                "text_snippet": f"{fb_title}: {fb_text[:130]}" + ("..." if len(fb_text) > 130 else ""),
+            })
+            context_chunks_text.append(f"[Trang 1 - {fb_title}]: {fb_text}")
 
     combined_context = "\n\n".join(context_chunks_text)
     if graph_context:
@@ -162,6 +210,13 @@ Quy tắc bắt buộc:
                 f"\n🔗 **Liên kết Đồ thị Tri thức (Multi-hop):** {' → '.join(node_names)}."
             )
         return "\n".join(answer_parts), citations
+
+    if combined_context.strip():
+        return (
+            f"Dựa trên nội dung tài liệu học tập [Trang 1]:\n\n{combined_context[:700]}"
+            + ("..." if len(combined_context) > 700 else ""),
+            citations,
+        )
 
     # Default grounded fallback if no document uploaded yet
     default_citations = [

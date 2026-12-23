@@ -21,7 +21,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { sl } from "../../src/core/di/injection_container";
 import { useThemeStore } from "../../stores/themeStore";
-import { useSharedDocsStore } from "../../stores/sharedDocsStore";
+import { useSharedDocsStore, type SharedDocMeta } from "../../stores/sharedDocsStore";
+
+const EMPTY_SHARED_GROUPS: SharedDocMeta[] = [];
 
 export default function DocumentSummaryScreen() {
   const router = useRouter();
@@ -33,9 +35,10 @@ export default function DocumentSummaryScreen() {
   const fromGroup = Array.isArray(params.fromGroup) ? params.fromGroup[0] : params.fromGroup;
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
-  const sharedGroups = useSharedDocsStore((state) =>
-    id ? state.sharedGroupsByDocId[String(id)] || [] : []
+  const rawSharedGroups = useSharedDocsStore((state) =>
+    id ? state.sharedGroupsByDocId[String(id)] : undefined
   );
+  const sharedGroups = rawSharedGroups ?? EMPTY_SHARED_GROUPS;
   const previewResource = useSharedDocsStore((state) =>
     id ? state.previewResourceById[String(id)] : undefined
   );
