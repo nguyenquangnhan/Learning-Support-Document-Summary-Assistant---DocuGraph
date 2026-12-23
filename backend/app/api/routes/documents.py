@@ -233,15 +233,15 @@ async def ocr_camera_image(req: OcrImageRequest):
         raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ")
 
     try:
-        extracted = await extract_text_from_image_bytes(image_bytes, mime_type=req.mime_type)
+        ocr_result = await extract_text_from_image_bytes(image_bytes, mime_type=req.mime_type)
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Lỗi nhận diện ảnh AI: {e}")
 
     elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
-    first_line = next((line.strip("#*•- \t") for line in extracted.splitlines() if line.strip()), "Tài liệu quét Camera")
+    used_model = ocr_result.get("model", "gemini-3.5-flash")
     return {
-        "title": first_line[:90] if first_line else "Tài liệu quét Camera",
-        "text": extracted,
+        "title": ocr_result.get("title") or "Tài liệu quét Camera",
+        "text": ocr_result.get("text") or "",
         "latency_ms": elapsed_ms,
-        "engine": "Gemini Vision OCR + On-Device Pipeline",
+        "engine": f"Gemini Vision ({used_model})",
     }

@@ -126,14 +126,14 @@ export default function ScanScreen() {
   ) => {
     if (base64Data && base64Data.length > 100) {
       try {
-        setStatusHint("AI đang đọc chữ & công thức từ ảnh chụp...");
+        setStatusHint("Gemini 3.5 Flash Vision đang đọc chữ & đặt tiêu đề...");
         const res = await api.post(
           "/documents/ocr-image",
           {
             image_base64: base64Data,
             mime_type: mimeType,
           },
-          { timeout: 45000 }
+          { timeout: 60000 }
         );
         if (res.data?.text) {
           setIsScanning(false);
@@ -142,14 +142,39 @@ export default function ScanScreen() {
             text: res.data.text,
             title: res.data.title,
             latencyMs: res.data.latency_ms || 320,
-            engine: res.data.engine || "Gemini Vision OCR",
-            confidence: 0.97,
+            engine: res.data.engine || "Gemini Vision (gemini-3.5-flash)",
+            confidence: 0.98,
             photoUri,
           });
           return;
         }
-      } catch {
-        // Fallback sang On-Device ML Kit OCR nếu offline hoặc server đang ngủ
+      } catch (err: any) {
+        setIsScanning(false);
+        setStatusHint("Đặt trang tài liệu vào khung rồi chạm nút chụp");
+        const detail =
+          err?.response?.data?.detail ||
+          err?.message ||
+          "Không thể kết nối máy chủ AI OCR (có thể Render đang khởi động).";
+        Alert.alert(
+          "Không thể quét ảnh bằng AI",
+          `${detail}\n\nBạn có thể bấm 'Chụp lại' sau vài giây hoặc tự nhập nội dung cho ảnh vừa chụp.`,
+          [
+            { text: "Đóng", style: "cancel" },
+            {
+              text: "Tự nhập nội dung",
+              onPress: () =>
+                openReviewWithText({
+                  text: "",
+                  title: "Tài liệu chụp Camera",
+                  latencyMs: 18,
+                  engine: "Offline Manual Entry",
+                  confidence: 1.0,
+                  photoUri,
+                }),
+            },
+          ]
+        );
+        return;
       }
     }
 

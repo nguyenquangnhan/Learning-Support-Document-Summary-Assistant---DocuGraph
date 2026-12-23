@@ -149,26 +149,43 @@ async def generate_json(prompt: str, system_prompt: str = "") -> str:
     raise ValueError("Gemini Client is not configured or failed to generate JSON.")
 
 
-async def extract_text_from_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
+VISION_OCR_MODELS = [
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+
+async def extract_text_from_image_bytes(
+    image_bytes: bytes, mime_type: str = "image/jpeg"
+) -> dict[str, str]:
     """
-    Extract Vietnamese/English academic text and formulas directly from a camera photo using Gemini Vision.
-    Automatically rotates across fallback models if a model hits Free Tier quota.
+    Extract Vietnamese/English academic text, formulas, and an accurate title from a camera photo
+    using high-accuracy Gemini Vision models (prioritizing full gemini-3.5-flash over lite).
+    Returns {"title": ..., "text": ..., "model": ...}.
     """
     client = get_client()
     if not client:
         raise ValueError("Gemini Client is not configured.")
 
     prompt = (
-        "Hãy trích xuất CHÍNH XÁC toàn bộ văn bản, tiêu đề, gạch đầu dòng và công thức có trong bức ảnh tài liệu học tập này. "
-        "Giữ nguyên bố cục rõ ràng bằng tiếng Việt (hoặc ngôn ngữ gốc trong ảnh). "
-        "Không thêm lời bình luận, không bịa nội dung không có trong ảnh. "
-        "Nếu ảnh mờ hoặc không có chữ, hãy trả về mô tả ngắn gọn nội dung nhìn thấy trong ảnh."
+        "Bạn là chuyên gia OCR tài liệu học thuật độ chính xác cao. Hãy phân tích bức ảnh này và trả về JSON đúng cấu trúc:\n"
+        '{\n'
+        '  "title": "Tiêu đề ngắn gọn, chuẩn xác (5-14 từ) phản ánh đúng chủ đề chính của tài liệu trong ảnh. KHÔNG lấy số trang, header/footer, ngày tháng hay câu văn cắt ngang làm tiêu đề.",\n'
+        '  "text": "Trích xuất ĐẦY ĐỦ và CHÍNH XÁC toàn bộ văn bản, đề mục, gạch đầu dòng, bảng biểu và công thức xuất hiện trong ảnh. Giữ nguyên ngôn ngữ gốc (tiếng Việt có dấu chuẩn xác), trình bày mạch lạc theo từng đoạn. Tuyệt đối KHÔNG bịa thêm nội dung không có trong ảnh."\n'
+        '}\n'
+        "Nếu ảnh là vật thể hoặc cảnh vật không có chữ, hãy đặt title mô tả ngắn gọn và ghi rõ trong text những gì nhìn thấy trong ảnh."
     )
     image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/jpeg")
-    config = types.GenerateContentConfig(temperature=0.1, max_output_tokens=4096)
+    config = types.GenerateContentConfig(
+        temperature=0.0,
+        max_output_tokens=4096,
+        response_mime_type="application/json",
+    )
 
     last_err = None
-    for model_name in _get_candidate_models():
+    for model_name in VISION_OCR_MODELS:
         try:
             response = await client.aio.models.generate_content(
                 model=model_name,
@@ -176,7 +193,26 @@ async def extract_text_from_image_bytes(image_bytes: bytes, mime_type: str = "im
                 config=config,
             )
             if response.text and response.text.strip():
-                return response.text.strip()
+                raw_json = response.text.strip()
+                try:
+                    parsed = json.loads(raw_json)
+                    title = str(parsed.get("title") or "").strip()
+                    text = str(parsed.get("text") or "").strip()
+                    if text:
+                        if not title:
+                            title = next(
+                                (line.strip("#*•- \t") for line in text.splitlines() if line.strip()),
+                                "Tài liệu quét Camera",
+                            )[:80]
+                        return {"title": title[:100], "text": text, "model": model_name}
+                except Exception:
+                    # If model returned plain text instead of strict JSON
+                    text = raw_json
+                    first_line = next(
+                        (line.strip("#*•- \t") for line in text.splitlines() if line.strip()),
+                        "Tài liệu quét Camera",
+                    )
+                    return {"title": first_line[:90], "text": text, "model": model_name}
         except Exception as e:
             last_err = e
             logger.warning(f"Gemini Vision OCR failed on {model_name}: {e}. Trying next model...")
