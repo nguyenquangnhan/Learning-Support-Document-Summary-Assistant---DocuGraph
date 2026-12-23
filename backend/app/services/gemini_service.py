@@ -147,3 +147,39 @@ async def generate_json(prompt: str, system_prompt: str = "") -> str:
         if last_err:
             raise last_err
     raise ValueError("Gemini Client is not configured or failed to generate JSON.")
+
+
+async def extract_text_from_image_bytes(image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
+    """
+    Extract Vietnamese/English academic text and formulas directly from a camera photo using Gemini Vision.
+    Automatically rotates across fallback models if a model hits Free Tier quota.
+    """
+    client = get_client()
+    if not client:
+        raise ValueError("Gemini Client is not configured.")
+
+    prompt = (
+        "Hãy trích xuất CHÍNH XÁC toàn bộ văn bản, tiêu đề, gạch đầu dòng và công thức có trong bức ảnh tài liệu học tập này. "
+        "Giữ nguyên bố cục rõ ràng bằng tiếng Việt (hoặc ngôn ngữ gốc trong ảnh). "
+        "Không thêm lời bình luận, không bịa nội dung không có trong ảnh. "
+        "Nếu ảnh mờ hoặc không có chữ, hãy trả về mô tả ngắn gọn nội dung nhìn thấy trong ảnh."
+    )
+    image_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/jpeg")
+    config = types.GenerateContentConfig(temperature=0.1, max_output_tokens=4096)
+
+    last_err = None
+    for model_name in _get_candidate_models():
+        try:
+            response = await client.aio.models.generate_content(
+                model=model_name,
+                contents=[image_part, prompt],
+                config=config,
+            )
+            if response.text and response.text.strip():
+                return response.text.strip()
+        except Exception as e:
+            last_err = e
+            logger.warning(f"Gemini Vision OCR failed on {model_name}: {e}. Trying next model...")
+    if last_err:
+        raise last_err
+    raise ValueError("Không thể trích xuất văn bản từ hình ảnh.")

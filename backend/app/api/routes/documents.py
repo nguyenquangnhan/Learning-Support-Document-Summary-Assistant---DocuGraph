@@ -2,13 +2,17 @@
 DocuGraph AI – Documents API Router
 Handles document upload, On-Device ML Kit OCR ingestion, listing, and detail retrieval.
 """
+import base64
+import time
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_
 from app.db.database import get_db
 from app.models.document import Document
 from app.schemas.document import DocumentResponse, DocumentUploadResponse, OcrDocumentCreateRequest
 from app.services.document_service import process_document_sync, extract_text_from_file
+from app.services.gemini_service import extract_text_from_image_bytes
 from app.services.supabase_service import sync_document_to_supabase, verify_supabase_user
 
 router = APIRouter()
@@ -204,3 +208,40 @@ async def create_ocr_document(
         status="ready",
         message=f"On-Device OCR ({payload.device_engine}, {payload.latency_ms:.1f}ms) synced and Knowledge Graph created.",
     )
+
+
+class OcrImageRequest(BaseModel):
+    image_base64: str
+    mime_type: str = "image/jpeg"
+
+
+@router.post("/ocr-image")
+async def ocr_camera_image(req: OcrImageRequest):
+    """
+    Extract real text & formulas from a captured camera photo (base64) using Gemini Vision OCR.
+    """
+    start = time.perf_counter()
+    raw_b64 = (req.image_base64 or "").strip()
+    if "," in raw_b64 and raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    if not raw_b64:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh trống")
+
+    try:
+        image_bytes = base64.b64decode(raw_b64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh base64 không hợp lệ")
+
+    try:
+        extracted = await extract_text_from_image_bytes(image_bytes, mime_type=req.mime_type)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Lỗi nhận diện ảnh AI: {e}")
+
+    elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
+    first_line = next((line.strip("#*•- \t") for line in extracted.splitlines() if line.strip()), "Tài liệu quét Camera")
+    return {
+        "title": first_line[:90] if first_line else "Tài liệu quét Camera",
+        "text": extracted,
+        "latency_ms": elapsed_ms,
+        "engine": "Gemini Vision OCR + On-Device Pipeline",
+    }

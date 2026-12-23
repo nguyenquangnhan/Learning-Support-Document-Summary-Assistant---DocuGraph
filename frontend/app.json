@@ -22,6 +22,9 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0F172A"
       },
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "package": "com.docugraph.ai"
     },
     "web": {
@@ -32,7 +35,13 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Cho phép DocuGraph AI sử dụng Camera để quét tài liệu học tập bằng OCR."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
