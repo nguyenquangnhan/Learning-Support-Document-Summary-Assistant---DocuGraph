@@ -41,7 +41,8 @@
         {
           "cameraPermission": "Cho phép DocuGraph AI sử dụng Camera để quét tài liệu học tập bằng OCR."
         }
-      ]
+      ],
+      "react-native-document-scanner-plugin"
     ],
     "experiments": {
       "typedRoutes": true

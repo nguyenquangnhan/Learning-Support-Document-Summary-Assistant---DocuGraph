@@ -181,6 +181,82 @@ export default function ScanScreen() {
     await triggerOnDeviceOcr(photoUri || "edge://camera_roi_1080p.jpg", photoUri);
   };
 
+  // Mở Google ML Kit Document Scanner API (tự động bắt 4 góc, cắt phẳng phối cảnh, khử bóng đổ trên Android APK)
+  const handleMlKitDocumentScan = async () => {
+    if (isScanning) return;
+    if (Platform.OS === "web") {
+      Alert.alert(
+        "ML Kit Document Scanner",
+        "Google ML Kit Document Scanner chạy trực tiếp trên điện thoại Android/iOS (file APK). Trên Web, bạn hãy bấm 'Chọn ảnh' nhé!"
+      );
+      return;
+    }
+
+    try {
+      // Lazy-load để không crash trên Expo Go / Web
+      const scannerModule = require("react-native-document-scanner-plugin");
+      const DocumentScanner = scannerModule?.default || scannerModule;
+      if (!DocumentScanner || typeof DocumentScanner.scanDocument !== "function") {
+        throw new Error("ML_KIT_UNAVAILABLE");
+      }
+
+      setIsScanning(true);
+      setStatusHint("Đang mở Google ML Kit Document Scanner...");
+
+      const result = await DocumentScanner.scanDocument({
+        maxNumDocuments: 1,
+        croppedImageQuality: 85,
+        letUserAdjustCrop: true,
+        responseType: "imageFilePath",
+      });
+
+      if (result?.status === "cancel" || !result?.scannedImages?.length) {
+        setIsScanning(false);
+        setStatusHint("Đặt trang tài liệu vào khung rồi chạm nút chụp");
+        return;
+      }
+
+      const scannedPath = result.scannedImages[0];
+      const normalizedUri =
+        scannedPath.startsWith("file://") || scannedPath.startsWith("content://")
+          ? scannedPath
+          : `file://${scannedPath}`;
+
+      setStatusHint("ML Kit đã cắt phẳng tài liệu! Đang đọc chữ bằng AI...");
+      let base64Data: string | undefined;
+      try {
+        base64Data = await FileSystem.readAsStringAsync(normalizedUri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      } catch {
+        // Fallback nếu là chuỗi base64 sẵn
+        if (scannedPath.length > 200 && !scannedPath.includes("/")) {
+          base64Data = scannedPath;
+        }
+      }
+
+      await processCapturedImage(base64Data, "image/jpeg", normalizedUri);
+    } catch (err: any) {
+      setIsScanning(false);
+      setStatusHint("Đặt trang tài liệu vào khung rồi chạm nút chụp");
+      const msg = String(err?.message || "");
+      if (
+        msg.includes("ML_KIT_UNAVAILABLE") ||
+        msg.includes("null") ||
+        msg.includes("TurboModule") ||
+        msg.includes("DocumentScanner")
+      ) {
+        Alert.alert(
+          "Cần bản cài đặt APK mới",
+          "Google ML Kit Document Scanner là thư viện Native Android nên cần bản build APK mới (không chạy trong Expo Go). Bạn vẫn có thể chụp ảnh bình thường bằng nút Camera ở giữa!",
+          [{ text: "Đã hiểu" }]
+        );
+      } else {
+        Alert.alert("Lỗi ML Kit Scanner", msg || "Không thể mở ML Kit Document Scanner.");
+      }
+    }
+  };
+
   // Chụp ảnh trực tiếp từ Camera
   const handleCaptureAndScan = async () => {
     if (isScanning) return;
@@ -317,6 +393,13 @@ export default function ScanScreen() {
           DocuGraph AI kết hợp Camera OCR nhận diện chữ viết tay, trang sách và công thức toán học tức thì.
         </Text>
         <TouchableOpacity
+          onPress={handleMlKitDocumentScan}
+          activeOpacity={0.85}
+          style={[styles.primaryBtn, { backgroundColor: "#059669" }]}
+        >
+          <Text style={styles.primaryBtnText}>Quét bằng Google ML Kit Document Scanner</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
           onPress={requestPermission}
           activeOpacity={0.85}
           style={styles.primaryBtn}
@@ -437,12 +520,18 @@ export default function ScanScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                onPress={() => triggerOnDeviceOcr("demo://mlkit_sample_page.jpg", null)}
+                onPress={handleMlKitDocumentScan}
                 activeOpacity={0.85}
-                style={styles.sideActionBtn}
+                style={[
+                  styles.sideActionBtn,
+                  {
+                    backgroundColor: "rgba(5, 150, 105, 0.9)",
+                    borderColor: "rgba(52, 211, 153, 0.7)",
+                  },
+                ]}
               >
-                <Ionicons name="sparkles-outline" size={18} color="#A5B4FC" />
-                <Text style={[styles.sideActionText, { color: "#A5B4FC" }]}>Quét Mẫu</Text>
+                <Ionicons name="document-text-outline" size={18} color="#FFFFFF" />
+                <Text style={[styles.sideActionText, { color: "#FFFFFF" }]}>ML Kit</Text>
               </TouchableOpacity>
             </View>
           )}
