@@ -98,6 +98,7 @@ export default function GroupScreen() {
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
   const {
     sharedGroupsByDocId,
+    setPreviewResource,
     markDocumentSharedInGroup,
     isDocumentSharedInGroup,
     unlinkDocumentFromGroup,
@@ -604,6 +605,22 @@ export default function GroupScreen() {
       return;
     }
 
+    // Đảm bảo luôn lấy đầy đủ bản tóm tắt (summaryTldr & summaryDetailed) trước khi chia sẻ cho thành viên khác xem
+    let fullTldr = doc.summaryTldr;
+    let fullDetailed = doc.summaryDetailed;
+    if (!fullDetailed || !fullTldr) {
+      try {
+        const detailEither = await sl.getDocumentDetailUseCase.call(doc.id);
+        detailEither.fold(
+          () => {},
+          (detail) => {
+            fullTldr = fullTldr || detail.summaryTldr;
+            fullDetailed = fullDetailed || detail.summaryDetailed;
+          }
+        );
+      } catch {}
+    }
+
     const myMember = activeGroup.members.find((m) => m.id === currentUserId);
     const roleLabel = myMember?.role || "Thành viên";
     const newRes: SharedResource = {
@@ -612,8 +629,8 @@ export default function GroupScreen() {
       fileType: doc.fileType || "PDF",
       numPages: doc.numPages || 1,
       uploadedBy: `${currentUserName} (${roleLabel})`,
-      summaryTldr: doc.summaryTldr,
-      summaryDetailed: doc.summaryDetailed,
+      summaryTldr: fullTldr,
+      summaryDetailed: fullDetailed || fullTldr,
       createdAt: doc.createdAt || new Date().toISOString(),
     };
     try {
@@ -982,18 +999,25 @@ export default function GroupScreen() {
                       {/* Action Buttons: Xem Tóm tắt, Xem Mindmap, Hỏi AI */}
                       <View className="flex-row gap-2 mb-3">
                         <TouchableOpacity
-                          onPress={() =>
+                          onPress={() => {
+                            // Lưu đầy đủ nội dung tài liệu nhóm vào bộ nhớ xem tạm (không bị cắt cụt URL và không trộn vào Tủ sách cá nhân)
+                            setPreviewResource({
+                              id: res.id,
+                              title: res.title,
+                              fileType: res.fileType,
+                              numPages: res.numPages || 1,
+                              uploadedBy: res.uploadedBy,
+                              summaryTldr: res.summaryTldr,
+                              summaryDetailed: res.summaryDetailed,
+                            });
                             router.push({
                               pathname: "/document/[id]",
                               params: {
                                 id: res.id,
-                                sharedTitle: res.title,
-                                sharedTldr: res.summaryTldr || "",
-                                sharedDetailed: res.summaryDetailed || "",
-                                sharedPages: String(res.numPages || 1),
+                                fromGroup: activeGroup?.code || "group",
                               },
-                            })
-                          }
+                            });
+                          }}
                           className="flex-1 bg-indigo-50 py-2.5 rounded-xl flex-row items-center justify-center border border-indigo-100"
                         >
                           <Eye size={14} color="#4F46E5" />

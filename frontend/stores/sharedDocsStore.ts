@@ -12,10 +12,23 @@ export interface SharedDocMeta {
   sharedAt: string;
 }
 
+export interface SharedResourcePreview {
+  id: string;
+  title: string;
+  fileType?: string;
+  numPages: number;
+  uploadedBy?: string;
+  summaryTldr?: string;
+  summaryDetailed?: string;
+}
+
 interface SharedDocsState {
   /** Maps documentId -> list of study groups this document is currently shared in */
   sharedGroupsByDocId: Record<string, SharedDocMeta[]>;
+  /** In-memory cache of shared group resources for instant full-text viewing without URL param truncation */
+  previewResourceById: Record<string, SharedResourcePreview>;
   initializeSharedDocs: () => Promise<void>;
+  setPreviewResource: (res: SharedResourcePreview) => void;
   markDocumentSharedInGroup: (docId: string, meta: SharedDocMeta) => Promise<void>;
   isDocumentSharedInGroup: (docId: string, groupId?: string, groupCode?: string) => boolean;
   unlinkDocumentFromGroup: (docId: string, groupId?: string, groupCode?: string) => Promise<void>;
@@ -27,6 +40,17 @@ const normalizeCode = (c?: string) => (c || "").trim().toUpperCase();
 
 export const useSharedDocsStore = create<SharedDocsState>((set, get) => ({
   sharedGroupsByDocId: {},
+  previewResourceById: {},
+
+  setPreviewResource: (res) => {
+    if (!res?.id) return;
+    set({
+      previewResourceById: {
+        ...get().previewResourceById,
+        [res.id]: res,
+      },
+    });
+  },
 
   initializeSharedDocs: async () => {
     try {

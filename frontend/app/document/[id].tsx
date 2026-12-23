@@ -24,21 +24,21 @@ import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 
 export default function DocumentSummaryScreen() {
   const router = useRouter();
-  const { id, sharedTitle, sharedTldr, sharedDetailed, sharedPages } = useLocalSearchParams<{
+  const { id, fromGroup } = useLocalSearchParams<{
     id: string;
-    sharedTitle?: string;
-    sharedTldr?: string;
-    sharedDetailed?: string;
-    sharedPages?: string;
+    fromGroup?: string;
   }>();
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
   const sharedGroups = useSharedDocsStore((state) =>
     id ? state.sharedGroupsByDocId[String(id)] || [] : []
   );
+  const previewResource = useSharedDocsStore((state) =>
+    id ? state.previewResourceById[String(id)] : undefined
+  );
 
   const { data: doc, isLoading } = useQuery({
-    queryKey: ["document", id, sharedTitle || ""],
+    queryKey: ["document", id, fromGroup || "", previewResource?.title || ""],
     queryFn: async () => {
       if (!id || id === "doc-123" || id === "1" || id === "2") {
         return {
@@ -58,32 +58,53 @@ export default function DocumentSummaryScreen() {
         };
       }
 
+      // Nếu mở từ Kho tài nguyên chung của nhóm và đã có đầy đủ nội dung chia sẻ -> hiển thị ngay,
+      // đồng thời không ghi đè vào Tủ sách cá nhân của người xem!
+      if (fromGroup && previewResource && (previewResource.summaryDetailed || previewResource.summaryTldr)) {
+        return {
+          id,
+          title: previewResource.title,
+          numPages: previewResource.numPages || 1,
+          isOfflinePending: false,
+          ocrLatencyMs: undefined,
+          ocrConfidence: undefined,
+          summaryTldr:
+            previewResource.summaryTldr ||
+            previewResource.summaryDetailed ||
+            `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+          summaryDetailed:
+            previewResource.summaryDetailed ||
+            previewResource.summaryTldr ||
+            `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+        };
+      }
+
       const resultEither = await sl.getDocumentDetailUseCase.call(id);
       return resultEither.fold(
         () => ({
           id,
-          title: sharedTitle || "Tài liệu Học tập (Bộ nhớ đệm Offline)",
-          numPages: Number(sharedPages) || 1,
-          isOfflinePending: !sharedTitle,
-          ocrLatencyMs: sharedTitle ? undefined : 16.4,
-          ocrConfidence: sharedTitle ? undefined : 0.95,
+          title: previewResource?.title || "Tài liệu Học tập (Bộ nhớ đệm Offline)",
+          numPages: previewResource?.numPages || 1,
+          isOfflinePending: !previewResource,
+          ocrLatencyMs: previewResource ? undefined : 16.4,
+          ocrConfidence: previewResource ? undefined : 0.95,
           summaryTldr:
-            sharedTldr ||
+            previewResource?.summaryTldr ||
             "Bản tóm tắt được truy xuất từ tài liệu chia sẻ trong nhóm học tập.",
           summaryDetailed:
-            sharedDetailed ||
-            sharedTldr ||
+            previewResource?.summaryDetailed ||
+            previewResource?.summaryTldr ||
             "### Nội dung lưu trữ ngoại tuyến:\n• Dữ liệu đã được lưu cục bộ theo kiến trúc Offline-First.\n• Sẵn sàng đồng bộ tự động (Last-Write-Wins) khi thiết bị kết nối mạng.",
         }),
         (entity) => ({
           id: entity.id,
-          title: entity.title,
-          numPages: entity.numPages,
+          title: entity.title || previewResource?.title || "Tài liệu học tập",
+          numPages: entity.numPages || previewResource?.numPages || 1,
           isOfflinePending: entity.isOfflinePending,
           ocrLatencyMs: entity.ocrLatencyMs,
           ocrConfidence: entity.ocrConfidence,
-          summaryTldr: entity.summaryTldr,
-          summaryDetailed: entity.summaryDetailed,
+          summaryTldr: entity.summaryTldr || previewResource?.summaryTldr,
+          summaryDetailed: entity.summaryDetailed || previewResource?.summaryDetailed || entity.summaryTldr,
         })
       );
     },

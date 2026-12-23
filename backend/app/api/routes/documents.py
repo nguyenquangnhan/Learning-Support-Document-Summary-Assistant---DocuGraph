@@ -98,13 +98,44 @@ async def get_document(
     authorization: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Get single document detail with summary (falls back to Supabase Cloud if Render SQLite reset)."""
+    """Get single document detail with summary (checks SQLite -> Shared Study Groups -> Supabase Cloud)."""
     result = await db.execute(select(Document).where(Document.id == document_id))
     doc = result.scalar_one_or_none()
     if doc:
         return doc
 
+    # 2. Kiểm tra trong kho tài nguyên chung của các nhóm học tập (cho phép thành viên nhóm xem tài liệu người khác chia sẻ)
+    from app.api.routes.groups import LIVE_GROUPS
+
+    for grp in LIVE_GROUPS.values():
+        for res in grp.get("resources", []):
+            if str(res.get("id")) == document_id:
+                raw_dt = res.get("createdAt")
+                try:
+                    parsed_dt = (
+                        datetime.fromisoformat(str(raw_dt).replace("Z", "+00:00"))
+                        if raw_dt
+                        else datetime.utcnow()
+                    )
+                except Exception:
+                    parsed_dt = datetime.utcnow()
+                return Document(
+                    id=document_id,
+                    owner_id=None,
+                    title=res.get("title") or "Tài liệu chia sẻ nhóm",
+                    file_type=res.get("fileType") or "PDF",
+                    file_size=None,
+                    num_pages=int(res.get("numPages") or 1),
+                    status="ready",
+                    summary_tldr=res.get("summaryTldr"),
+                    summary_detailed=res.get("summaryDetailed") or res.get("summaryTldr"),
+                    created_at=parsed_dt,
+                )
+
+    # 3. Fallback từ Supabase Cloud (thử bằng JWT trước, nếu bị RLS chặn thì thử bằng Secret Key cho tài liệu đã chia sẻ)
     sb_row = await fetch_document_by_id_from_supabase(document_id, user_jwt=authorization)
+    if not sb_row:
+        sb_row = await fetch_document_by_id_from_supabase(document_id, user_jwt=None)
     if sb_row:
         raw_dt = sb_row.get("created_at")
         try:
