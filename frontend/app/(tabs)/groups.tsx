@@ -141,7 +141,7 @@ export default function GroupScreen() {
     }, 2800);
   };
 
-  // Load persisted study groups for current user
+  // Load persisted study groups for current user (starts empty for new accounts)
   useEffect(() => {
     const loadGroups = async () => {
       const storageKey = `${STORAGE_KEY_GROUPS}_${user?.id || "guest"}`;
@@ -151,11 +151,13 @@ export default function GroupScreen() {
           if (raw) {
             const parsed: StudyGroup[] = JSON.parse(raw);
             if (Array.isArray(parsed)) {
-              // Xóa bỏ thành viên mẫu cũ "Nguyễn Văn Minh" nếu còn lưu trong cache cũ
-              const cleaned = parsed.map((g) => ({
-                ...g,
-                members: (g.members || []).filter((m) => m.id !== "m_host"),
-              }));
+              // Xóa bỏ dữ liệu mẫu cũ (grp_default_1 / m_host) nếu còn trong cache
+              const cleaned = parsed
+                .filter((g) => g.id !== "grp_default_1")
+                .map((g) => ({
+                  ...g,
+                  members: (g.members || []).filter((m) => m.id !== "m_host"),
+                }));
               setGroups(cleaned);
               setSelectedGroupId(cleaned[0]?.id || "");
               return;
@@ -166,39 +168,23 @@ export default function GroupScreen() {
         // Ignore storage error
       }
 
-      // Default initial study group owned by current user
-      const defaultGroup: StudyGroup = {
-        id: "grp_default_1",
-        name: "Ôn thi Hệ Điều Hành - Nhóm 23SE",
-        code: "VKU23S",
-        isPrivate: true,
-        members: [
-          {
-            id: user?.id || "m_owner",
-            name: currentUserName,
-            email: currentUserEmail,
-            role: "Trưởng nhóm",
-            color: "#4F46E5",
-          },
-          {
-            id: "m_2",
-            name: "Trần Minh Tuấn",
-            email: "tuantm.23it@vku.udn.vn",
-            role: "Thành viên",
-            color: "#10B981",
-          },
-          {
-            id: "m_3",
-            name: "Lê Hoàng Linh",
-            email: "linhlh.23it@vku.udn.vn",
-            role: "Thành viên",
-            color: "#F59E0B",
-          },
-        ],
-        resources: [],
-      };
-      setGroups([defaultGroup]);
-      setSelectedGroupId(defaultGroup.id);
+      // Thử tải các nhóm thật mà tài khoản này đã tham gia trên server (nếu có)
+      if (user?.id) {
+        try {
+          const res = await api.get("/groups", { params: { user_id: user.id } });
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            setGroups(res.data);
+            setSelectedGroupId(res.data[0].id);
+            return;
+          }
+        } catch {
+          // Offline / chưa có nhóm trên server
+        }
+      }
+
+      // Tài khoản mới hoàn toàn bắt đầu với danh sách nhóm trống
+      setGroups([]);
+      setSelectedGroupId("");
     };
     loadGroups();
   }, [user?.id]);
