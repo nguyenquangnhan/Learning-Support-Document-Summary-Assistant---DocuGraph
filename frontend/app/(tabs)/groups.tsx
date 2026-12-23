@@ -342,10 +342,21 @@ export default function GroupScreen() {
         }
 
         // Cập nhật tên nhóm, danh sách thành viên & tài nguyên nếu có thay đổi từ server
+        // Quan trọng: So sánh cả độ dài summaryTldr & summaryDetailed để tự cập nhật nếu cache cũ bị thiếu bản tóm tắt!
         const currentMemKey = activeGroup.members.map((m) => `${m.id}:${m.name}:${m.role}`).join("|");
         const remoteMemKey = remoteGroup.members.map((m) => `${m.id}:${m.name}:${m.role}`).join("|");
-        const currentResKey = activeGroup.resources.map((r) => r.id).join("|");
-        const remoteResKey = (remoteGroup.resources || []).map((r) => r.id).join("|");
+        const currentResKey = activeGroup.resources
+          .map(
+            (r) =>
+              `${r.id}:${(r.summaryTldr || "").length}:${(r.summaryDetailed || "").length}`
+          )
+          .join("|");
+        const remoteResKey = (remoteGroup.resources || [])
+          .map(
+            (r) =>
+              `${r.id}:${(r.summaryTldr || "").length}:${(r.summaryDetailed || "").length}`
+          )
+          .join("|");
 
         if (
           currentMemKey !== remoteMemKey ||
@@ -379,7 +390,7 @@ export default function GroupScreen() {
       isMounted = false;
       clearInterval(timer);
     };
-  }, [activeGroup?.code, activeGroup?.members.length, groupResources.length, currentUserId, isCurrentUserHost]);
+  }, [activeGroup, currentUserId, isCurrentUserHost]);
 
   // Tạo phòng Đấu trí Trắc nghiệm cho nhóm
   const handleCreateGroupBattle = async () => {

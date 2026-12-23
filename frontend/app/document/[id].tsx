@@ -25,10 +25,12 @@ import { useSharedDocsStore } from "../../stores/sharedDocsStore";
 
 export default function DocumentSummaryScreen() {
   const router = useRouter();
-  const { id, fromGroup } = useLocalSearchParams<{
-    id: string;
-    fromGroup?: string;
+  const params = useLocalSearchParams<{
+    id: string | string[];
+    fromGroup?: string | string[];
   }>();
+  const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const fromGroup = Array.isArray(params.fromGroup) ? params.fromGroup[0] : params.fromGroup;
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
   const sharedGroups = useSharedDocsStore((state) =>
@@ -38,8 +40,19 @@ export default function DocumentSummaryScreen() {
     id ? state.previewResourceById[String(id)] : undefined
   );
 
+  const previewTldrLen = (previewResource?.summaryTldr || "").trim().length;
+  const previewDetailedLen = (previewResource?.summaryDetailed || "").trim().length;
+
   const { data: doc, isLoading } = useQuery({
-    queryKey: ["document", id, fromGroup || "", previewResource?.title || ""],
+    queryKey: [
+      "document",
+      id,
+      fromGroup || "",
+      previewResource?.title || "",
+      previewTldrLen,
+      previewDetailedLen,
+    ],
+    staleTime: fromGroup ? 0 : 1000 * 30,
     queryFn: async () => {
       if (!id || id === "doc-123" || id === "1" || id === "2") {
         return {
@@ -60,10 +73,13 @@ export default function DocumentSummaryScreen() {
       }
 
       // Nếu mở từ Kho tài nguyên chung của nhóm:
-      // 1. Ưu tiên dùng ngay nội dung chia sẻ đầy đủ từ previewResource (nếu có)
-      // 2. Nếu previewResource bị thiếu summary -> gọi trực tiếp GET /documents/{id} (KHÔNG ghi vào Tủ sách cá nhân của người xem!)
+      // 1. Ưu tiên dùng ngay nội dung chia sẻ đầy đủ từ previewResource (nếu có và không rỗng)
+      // 2. Nếu previewResource bị thiếu summary -> gọi trực tiếp GET /documents/{id}
+      // 3. Nếu vẫn thiếu -> gọi trực tiếp GET /groups/{fromGroup} để kéo bản mới nhất từ nhóm (KHÔNG ghi vào Tủ sách cá nhân!)
       if (fromGroup) {
-        if (previewResource && (previewResource.summaryDetailed || previewResource.summaryTldr)) {
+        const localTldr = (previewResource?.summaryTldr || "").trim();
+        const localDetailed = (previewResource?.summaryDetailed || "").trim();
+        if (previewResource && (localDetailed || localTldr)) {
           return {
             id,
             title: previewResource.title,
@@ -72,18 +88,16 @@ export default function DocumentSummaryScreen() {
             ocrLatencyMs: undefined,
             ocrConfidence: undefined,
             summaryTldr:
-              previewResource.summaryTldr ||
-              previewResource.summaryDetailed ||
-              `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+              localTldr || localDetailed || `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
             summaryDetailed:
-              previewResource.summaryDetailed ||
-              previewResource.summaryTldr ||
-              `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+              localDetailed || localTldr || `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
           };
         }
         try {
           const remoteRes = await api.get(`/documents/${id}`);
-          if (remoteRes.data) {
+          const remoteTldr = (remoteRes.data?.summary_tldr || "").trim();
+          const remoteDetailed = (remoteRes.data?.summary_detailed || "").trim();
+          if (remoteRes.data && (remoteDetailed || remoteTldr)) {
             return {
               id,
               title: remoteRes.data.title || previewResource?.title || "Tài liệu chia sẻ nhóm",
@@ -91,15 +105,26 @@ export default function DocumentSummaryScreen() {
               isOfflinePending: false,
               ocrLatencyMs: undefined,
               ocrConfidence: undefined,
-              summaryTldr:
-                remoteRes.data.summary_tldr ||
-                previewResource?.summaryTldr ||
-                "Đang cập nhật bản tóm tắt ngắn.",
-              summaryDetailed:
-                remoteRes.data.summary_detailed ||
-                remoteRes.data.summary_tldr ||
-                previewResource?.summaryDetailed ||
-                "Đang cập nhật bản tóm tắt chi tiết.",
+              summaryTldr: remoteTldr || remoteDetailed,
+              summaryDetailed: remoteDetailed || remoteTldr,
+            };
+          }
+        } catch {
+          // Try group endpoint below
+        }
+        try {
+          const grpRes = await api.get(`/groups/${encodeURIComponent(fromGroup)}`);
+          const foundRes = (grpRes.data?.resources || []).find((r: any) => String(r.id) === String(id));
+          if (foundRes && (foundRes.summaryDetailed || foundRes.summaryTldr)) {
+            return {
+              id,
+              title: foundRes.title || previewResource?.title || "Tài liệu chia sẻ nhóm",
+              numPages: Number(foundRes.numPages || previewResource?.numPages || 1),
+              isOfflinePending: false,
+              ocrLatencyMs: undefined,
+              ocrConfidence: undefined,
+              summaryTldr: foundRes.summaryTldr || foundRes.summaryDetailed,
+              summaryDetailed: foundRes.summaryDetailed || foundRes.summaryTldr,
             };
           }
         } catch {

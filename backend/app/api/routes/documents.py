@@ -110,6 +110,16 @@ async def get_document(
     for grp in LIVE_GROUPS.values():
         for res in grp.get("resources", []):
             if str(res.get("id")) == document_id:
+                res_tldr = res.get("summaryTldr")
+                res_detailed = res.get("summaryDetailed")
+                # Nếu resource trong LIVE_GROUPS bị thiếu bản tóm tắt -> tự nạp bổ sung từ Supabase Cloud
+                if not res_tldr or not res_detailed:
+                    sb_extra = await fetch_document_by_id_from_supabase(document_id, user_jwt=None)
+                    if sb_extra:
+                        res_tldr = res_tldr or sb_extra.get("summary_tldr")
+                        res_detailed = res_detailed or sb_extra.get("summary_detailed")
+                        res["summaryTldr"] = res_tldr
+                        res["summaryDetailed"] = res_detailed or res_tldr
                 raw_dt = res.get("createdAt")
                 try:
                     parsed_dt = (
@@ -127,8 +137,8 @@ async def get_document(
                     file_size=None,
                     num_pages=int(res.get("numPages") or 1),
                     status="ready",
-                    summary_tldr=res.get("summaryTldr"),
-                    summary_detailed=res.get("summaryDetailed") or res.get("summaryTldr"),
+                    summary_tldr=res_tldr,
+                    summary_detailed=res_detailed or res_tldr,
                     created_at=parsed_dt,
                 )
 
