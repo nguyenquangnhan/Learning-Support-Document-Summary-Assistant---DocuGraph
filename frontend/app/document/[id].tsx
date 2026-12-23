@@ -33,7 +33,9 @@ export default function DocumentSummaryScreen() {
   }>();
   const [activeTab, setActiveTab] = useState<"tldr" | "detailed">("detailed");
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
-  const sharedMeta = useSharedDocsStore((state) => (id ? state.sharedByDocId[String(id)] : undefined));
+  const sharedGroups = useSharedDocsStore((state) =>
+    id ? state.sharedGroupsByDocId[String(id)] || [] : []
+  );
 
   const { data: doc, isLoading } = useQuery({
     queryKey: ["document", id, sharedTitle || ""],
@@ -264,7 +266,7 @@ export default function DocumentSummaryScreen() {
           {title}
         </Text>
 
-        {sharedMeta ? (
+        {sharedGroups.length > 0 ? (
           <View
             style={{
               backgroundColor: isDarkMode ? "#064E3B" : "#ECFDF5",
@@ -277,7 +279,8 @@ export default function DocumentSummaryScreen() {
               style={{ color: isDarkMode ? "#A7F3D0" : "#065F46" }}
               className="text-xs font-bold ml-2 flex-1"
             >
-              Đã chia sẻ vào nhóm {sharedMeta.groupName} ({sharedMeta.groupCode}) • Không thể chia sẻ tiếp
+              Đã chia sẻ vào:{" "}
+              {sharedGroups.map((g) => `${g.groupName} (${g.groupCode})`).join(", ")}
             </Text>
           </View>
         ) : null}

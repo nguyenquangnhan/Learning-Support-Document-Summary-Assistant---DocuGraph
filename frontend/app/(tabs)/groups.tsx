@@ -96,7 +96,12 @@ export default function GroupScreen() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
-  const { sharedByDocId, markDocumentShared } = useSharedDocsStore();
+  const {
+    sharedGroupsByDocId,
+    markDocumentSharedInGroup,
+    isDocumentSharedInGroup,
+    unlinkGroupFromAllDocuments,
+  } = useSharedDocsStore();
   const currentUserId = user?.id || "guest_user";
   const currentUserName = user?.full_name?.trim() || user?.email?.split("@")[0] || "Bạn";
   const currentUserEmail = user?.email || "student@vku.udn.vn";
@@ -538,18 +543,21 @@ export default function GroupScreen() {
     showToast("Đã xóa thành viên khỏi nhóm.");
   };
 
-  // 5b. Delete Active Study Group
+  // 5b. Delete Active Study Group (tự động hủy liên kết & xóa note "Đã chia sẻ" của nhóm bị xóa)
   const handleDeleteActiveGroup = async () => {
     if (!activeGroup) return;
+    const deletedId = activeGroup.id;
+    const deletedCode = activeGroup.code;
     const deletedName = activeGroup.name;
     try {
-      await api.delete(`/groups/${activeGroup.code}`);
+      await api.delete(`/groups/${deletedCode}`);
     } catch { }
-    const remaining = groups.filter((g) => g.id !== activeGroup.id);
+    await unlinkGroupFromAllDocuments(deletedId, deletedCode);
+    const remaining = groups.filter((g) => g.id !== deletedId);
     await persistGroups(remaining);
     setSelectedGroupId(remaining[0]?.id || "");
     setShowDeleteGroupModal(false);
-    showToast(`Đã xóa nhóm "${deletedName}" thành công!`);
+    showToast(`Đã xóa nhóm "${deletedName}" và hủy liên kết tài liệu đã chia sẻ!`);
   };
 
   // 6. Save Shared Document for Offline Learning (SSOT Local Cache)
@@ -580,17 +588,17 @@ export default function GroupScreen() {
     }
   };
 
-  // 7. Share Existing Personal Document into Group (chỉ cho phép chia sẻ 1 lần duy nhất)
+  // 7. Share Existing Personal Document into Group (khóa trùng trong CÙNG nhóm, vẫn cho chia sẻ sang nhóm khác)
   const handleSharePersonalDocToGroup = async (doc: any) => {
     if (!activeGroup) return;
 
-    const alreadySharedMeta = sharedByDocId[doc.id];
-    const existsInCurrent = activeGroup.resources.some((r) => r.id === doc.id);
-    if (alreadySharedMeta || existsInCurrent) {
-      const targetGroup = alreadySharedMeta
-        ? `${alreadySharedMeta.groupName} (${alreadySharedMeta.groupCode})`
-        : `${activeGroup.name} (${activeGroup.code})`;
-      showToast(`Tài liệu này đã được chia sẻ vào ${targetGroup} và không thể chia sẻ tiếp!`);
+    const alreadyInThisGroup =
+      isDocumentSharedInGroup(doc.id, activeGroup.id, activeGroup.code) ||
+      activeGroup.resources.some((r) => r.id === doc.id);
+    if (alreadyInThisGroup) {
+      showToast(
+        `Tài liệu này đã được chia sẻ vào nhóm ${activeGroup.name} (${activeGroup.code}) rồi!`
+      );
       return;
     }
 
@@ -621,8 +629,8 @@ export default function GroupScreen() {
       if (err?.response?.status === 409) {
         const msg =
           err?.response?.data?.detail ||
-          "Tài liệu này đã được chia sẻ vào nhóm khác và không thể chia sẻ tiếp!";
-        await markDocumentShared(doc.id, {
+          "Tài liệu này đã được chia sẻ vào nhóm này rồi!";
+        await markDocumentSharedInGroup(doc.id, {
           groupId: activeGroup.id,
           groupCode: activeGroup.code,
           groupName: activeGroup.name,
@@ -637,14 +645,14 @@ export default function GroupScreen() {
       g.id === activeGroup.id ? { ...g, resources: [newRes, ...g.resources] } : g
     );
     await persistGroups(updatedGroups);
-    await markDocumentShared(doc.id, {
+    await markDocumentSharedInGroup(doc.id, {
       groupId: activeGroup.id,
       groupCode: activeGroup.code,
       groupName: activeGroup.name,
       sharedAt: new Date().toISOString(),
     });
     setShowShareDocModal(false);
-    showToast(`Đã chia sẻ "${doc.title}" vào nhóm (đã khóa chia sẻ tiếp)!`);
+    showToast(`Đã chia sẻ "${doc.title}" vào nhóm ${activeGroup.code}!`);
   };
 
   return (
@@ -1314,24 +1322,30 @@ export default function GroupScreen() {
             ) : (
               <ScrollView style={{ maxHeight: 280 }}>
                 {myDocuments.map((doc) => {
-                  const sharedMeta = sharedByDocId[doc.id];
                   const inCurrentGroup = Boolean(
-                    activeGroup?.resources.some((r) => r.id === doc.id)
+                    activeGroup &&
+                      (isDocumentSharedInGroup(doc.id, activeGroup.id, activeGroup.code) ||
+                        activeGroup.resources.some((r) => r.id === doc.id))
                   );
-                  const isAlreadyShared = Boolean(sharedMeta || inCurrentGroup);
+                  const otherGroups = (sharedGroupsByDocId[doc.id] || []).filter(
+                    (g) =>
+                      !activeGroup ||
+                      (g.groupId !== activeGroup.id &&
+                        g.groupCode.toUpperCase() !== activeGroup.code.toUpperCase())
+                  );
 
                   return (
                     <TouchableOpacity
                       key={doc.id}
-                      disabled={isAlreadyShared}
+                      disabled={inCurrentGroup}
                       onPress={() => handleSharePersonalDocToGroup(doc)}
-                      style={{ opacity: isAlreadyShared ? 0.65 : 1 }}
+                      style={{ opacity: inCurrentGroup ? 0.65 : 1 }}
                       className="flex-row items-center justify-between py-3 border-b border-slate-100"
                     >
                       <View className="flex-row items-center flex-1 mr-2">
                         <FileText
                           size={18}
-                          color={isAlreadyShared ? "#10B981" : "#4F46E5"}
+                          color={inCurrentGroup ? "#10B981" : "#4F46E5"}
                         />
                         <View className="ml-2 flex-1">
                           <Text
@@ -1340,16 +1354,18 @@ export default function GroupScreen() {
                           >
                             {doc.title}
                           </Text>
-                          {isAlreadyShared ? (
+                          {inCurrentGroup ? (
                             <Text className="text-[10px] text-emerald-700 mt-0.5">
-                              {sharedMeta
-                                ? `Đã chia sẻ vào ${sharedMeta.groupCode} • Không thể chia sẻ tiếp`
-                                : "Đã có trong nhóm này • Không thể chia sẻ tiếp"}
+                              Đã chia sẻ vào nhóm này ({activeGroup?.code})
+                            </Text>
+                          ) : otherGroups.length > 0 ? (
+                            <Text className="text-[10px] text-slate-400 mt-0.5">
+                              Đã chia sẻ ở nhóm khác: {otherGroups.map((g) => g.groupCode).join(", ")}
                             </Text>
                           ) : null}
                         </View>
                       </View>
-                      {isAlreadyShared ? (
+                      {inCurrentGroup ? (
                         <View className="flex-row items-center bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
                           <CheckCircle size={12} color="#059669" />
                           <Text className="text-[10px] font-bold text-emerald-700 ml-1">

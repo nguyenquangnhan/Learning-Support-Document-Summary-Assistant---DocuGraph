@@ -49,7 +49,7 @@ export default function HomeScreen() {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const { isDarkMode, toggleDarkMode } = useThemeStore();
-  const { sharedByDocId, unmarkDocumentShared } = useSharedDocsStore();
+  const { sharedGroupsByDocId, unmarkDocumentShared } = useSharedDocsStore();
   const displayName = user?.full_name?.trim() || "Minh";
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -446,7 +446,7 @@ export default function HomeScreen() {
                         <Text style={styles.blueTagText}>Quiz sẵn sàng</Text>
                       </View>
                     )}
-                    {sharedByDocId[doc.id] ? (
+                    {(sharedGroupsByDocId[doc.id] || []).length > 0 ? (
                       <View
                         style={{
                           flexDirection: "row",
@@ -468,7 +468,7 @@ export default function HomeScreen() {
                             color: isDarkMode ? "#6EE7B7" : "#047857",
                           }}
                         >
-                          Đã chia sẻ • {sharedByDocId[doc.id].groupCode}
+                          Đã chia sẻ • {(sharedGroupsByDocId[doc.id] || []).map((g) => g.groupCode).join(", ")}
                         </Text>
                       </View>
                     ) : null}

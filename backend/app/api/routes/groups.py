@@ -283,13 +283,12 @@ async def share_resource_to_group(code: str, req: ShareResourceReq):
     if not group:
         raise HTTPException(status_code=404, detail="Nhóm không tồn tại")
 
-    # Kiểm tra tài liệu đã từng được chia sẻ vào nhóm này hoặc nhóm khác chưa
-    for other_code, other_group in LIVE_GROUPS.items():
-        if any(r["id"] == req.id for r in other_group.get("resources", [])):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Tài liệu này đã được chia sẻ vào nhóm {other_group.get('name', other_code)} ({other_code}) và không thể chia sẻ tiếp.",
-            )
+    # Chỉ chặn chia sẻ trùng vào CHÍNH nhóm này (vẫn cho phép chia sẻ sang nhóm khác)
+    if any(r["id"] == req.id for r in group.get("resources", [])):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Tài liệu này đã được chia sẻ vào nhóm {group.get('name', clean_code)} ({clean_code}) rồi.",
+        )
 
     group["resources"].insert(
         0,

@@ -21,7 +21,7 @@ export default function NewDocumentScreen() {
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const isDarkMode = useThemeStore((state) => state.isDarkMode);
-  const { sharedByDocId, unmarkDocumentShared } = useSharedDocsStore();
+  const { sharedGroupsByDocId, unmarkDocumentShared } = useSharedDocsStore();
   const [selectedFile, setSelectedFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [summaryType, setSummaryType] = useState<SummaryType>('detailed');
   const [isProcessing, setIsProcessing] = useState(false);
@@ -518,7 +518,12 @@ export default function NewDocumentScreen() {
                         {doc.title}
                       </Text>
                       <Text className="text-[10px] text-slate-400 mt-0.5">
-                        {doc.numPages} trang • {sharedByDocId[doc.id] ? `✓ Đã chia sẻ (${sharedByDocId[doc.id].groupCode})` : 'Chưa chia sẻ'}
+                        {doc.numPages} trang •{" "}
+                        {(sharedGroupsByDocId[doc.id] || []).length > 0
+                          ? `✓ Đã chia sẻ (${(sharedGroupsByDocId[doc.id] || [])
+                              .map((g) => g.groupCode)
+                              .join(", ")})`
+                          : "Chưa chia sẻ"}
                       </Text>
                     </View>
                   </TouchableOpacity>
