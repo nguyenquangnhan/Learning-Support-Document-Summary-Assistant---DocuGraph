@@ -18,6 +18,7 @@ import {
 } from "lucide-react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
+import { api } from "../../lib/api";
 import { sl } from "../../src/core/di/injection_container";
 import { useThemeStore } from "../../stores/themeStore";
 import { useSharedDocsStore } from "../../stores/sharedDocsStore";
@@ -58,25 +59,52 @@ export default function DocumentSummaryScreen() {
         };
       }
 
-      // Nếu mở từ Kho tài nguyên chung của nhóm và đã có đầy đủ nội dung chia sẻ -> hiển thị ngay,
-      // đồng thời không ghi đè vào Tủ sách cá nhân của người xem!
-      if (fromGroup && previewResource && (previewResource.summaryDetailed || previewResource.summaryTldr)) {
-        return {
-          id,
-          title: previewResource.title,
-          numPages: previewResource.numPages || 1,
-          isOfflinePending: false,
-          ocrLatencyMs: undefined,
-          ocrConfidence: undefined,
-          summaryTldr:
-            previewResource.summaryTldr ||
-            previewResource.summaryDetailed ||
-            `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
-          summaryDetailed:
-            previewResource.summaryDetailed ||
-            previewResource.summaryTldr ||
-            `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
-        };
+      // Nếu mở từ Kho tài nguyên chung của nhóm:
+      // 1. Ưu tiên dùng ngay nội dung chia sẻ đầy đủ từ previewResource (nếu có)
+      // 2. Nếu previewResource bị thiếu summary -> gọi trực tiếp GET /documents/{id} (KHÔNG ghi vào Tủ sách cá nhân của người xem!)
+      if (fromGroup) {
+        if (previewResource && (previewResource.summaryDetailed || previewResource.summaryTldr)) {
+          return {
+            id,
+            title: previewResource.title,
+            numPages: previewResource.numPages || 1,
+            isOfflinePending: false,
+            ocrLatencyMs: undefined,
+            ocrConfidence: undefined,
+            summaryTldr:
+              previewResource.summaryTldr ||
+              previewResource.summaryDetailed ||
+              `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+            summaryDetailed:
+              previewResource.summaryDetailed ||
+              previewResource.summaryTldr ||
+              `Tài liệu chia sẻ trong nhóm ${fromGroup}.`,
+          };
+        }
+        try {
+          const remoteRes = await api.get(`/documents/${id}`);
+          if (remoteRes.data) {
+            return {
+              id,
+              title: remoteRes.data.title || previewResource?.title || "Tài liệu chia sẻ nhóm",
+              numPages: Number(remoteRes.data.num_pages || previewResource?.numPages || 1),
+              isOfflinePending: false,
+              ocrLatencyMs: undefined,
+              ocrConfidence: undefined,
+              summaryTldr:
+                remoteRes.data.summary_tldr ||
+                previewResource?.summaryTldr ||
+                "Đang cập nhật bản tóm tắt ngắn.",
+              summaryDetailed:
+                remoteRes.data.summary_detailed ||
+                remoteRes.data.summary_tldr ||
+                previewResource?.summaryDetailed ||
+                "Đang cập nhật bản tóm tắt chi tiết.",
+            };
+          }
+        } catch {
+          // Fall through to local/fallback below
+        }
       }
 
       const resultEither = await sl.getDocumentDetailUseCase.call(id);

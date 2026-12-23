@@ -296,9 +296,23 @@ async def remove_member_from_group(code: str, member_id: str):
 @router.post("/{code}/resources")
 async def share_resource_to_group(code: str, req: ShareResourceReq):
     clean_code = code.strip().upper()
+    if clean_code in DELETED_GROUPS:
+        raise HTTPException(status_code=410, detail="Nhóm học tập này đã bị Trưởng nhóm giải tán.")
+
     group = LIVE_GROUPS.get(clean_code)
     if not group:
-        raise HTTPException(status_code=404, detail="Nhóm không tồn tại")
+        # Nếu Render vừa restart mà thành viên chủ động share tài liệu vào nhóm đang mở -> tự khôi phục container nhóm
+        group = {
+            "id": f"grp_{clean_code}",
+            "name": f"Nhóm Học Tập ({clean_code})",
+            "code": clean_code,
+            "isPrivate": True,
+            "updated_at": time.time(),
+            "last_event": None,
+            "members": [],
+            "resources": [],
+        }
+        LIVE_GROUPS[clean_code] = group
 
     # Chỉ chặn chia sẻ trùng vào CHÍNH nhóm này (vẫn cho phép chia sẻ sang nhóm khác)
     if any(r["id"] == req.id for r in group.get("resources", [])):
@@ -306,6 +320,20 @@ async def share_resource_to_group(code: str, req: ShareResourceReq):
             status_code=409,
             detail=f"Tài liệu này đã được chia sẻ vào nhóm {group.get('name', clean_code)} ({clean_code}) rồi.",
         )
+
+    # Nếu client gửi thiếu summary_tldr hoặc summary_detailed -> tự động lấy bản tóm tắt đầy đủ từ Supabase Cloud
+    summary_tldr = req.summary_tldr
+    summary_detailed = req.summary_detailed
+    if not summary_detailed or not summary_tldr:
+        try:
+            from app.services.supabase_service import fetch_document_by_id_from_supabase
+
+            sb_row = await fetch_document_by_id_from_supabase(req.id, user_jwt=None)
+            if sb_row:
+                summary_tldr = summary_tldr or sb_row.get("summary_tldr")
+                summary_detailed = summary_detailed or sb_row.get("summary_detailed")
+        except Exception:
+            pass
 
     group["resources"].insert(
         0,
@@ -315,8 +343,8 @@ async def share_resource_to_group(code: str, req: ShareResourceReq):
             "fileType": req.file_type,
             "numPages": req.num_pages,
             "uploadedBy": req.uploaded_by,
-            "summaryTldr": req.summary_tldr,
-            "summaryDetailed": req.summary_detailed,
+            "summaryTldr": summary_tldr,
+            "summaryDetailed": summary_detailed or summary_tldr,
             "createdAt": req.created_at or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
     )

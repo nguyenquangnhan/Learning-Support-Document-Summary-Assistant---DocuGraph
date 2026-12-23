@@ -48,6 +48,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
+  const isAuthLoading = useAuthStore((state) => state.isLoading);
   const { isDarkMode, toggleDarkMode } = useThemeStore();
   const { sharedGroupsByDocId, unmarkDocumentShared } = useSharedDocsStore();
   const displayName = user?.full_name?.trim() || "Minh";
@@ -83,6 +84,7 @@ export default function HomeScreen() {
     refetch,
   } = useQuery<DocumentItem[]>({
     queryKey: ["documents", user?.id || "guest", isOfflineDemo],
+    enabled: !isAuthLoading,
     queryFn: async () => {
       const resultEither = await sl.getDocumentsUseCase.call();
       return resultEither.fold(

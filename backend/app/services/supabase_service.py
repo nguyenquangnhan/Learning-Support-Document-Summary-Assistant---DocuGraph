@@ -101,7 +101,19 @@ async def sync_document_to_supabase(doc_dict: dict, user_jwt: str | None = None)
                 headers=headers,
                 json=payload,
             )
-            return resp.status_code in (200, 201, 204)
+            if resp.status_code in (200, 201, 204):
+                return True
+            # Fallback to server secret key if user_jwt expired or blocked by RLS
+            if user_jwt:
+                admin_headers = _get_auth_headers(None)
+                admin_headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
+                resp2 = await client.post(
+                    f"{settings.SUPABASE_URL}/rest/v1/documents",
+                    headers=admin_headers,
+                    json=payload,
+                )
+                return resp2.status_code in (200, 201, 204)
+            return False
     except Exception as e:
         logger.debug(f"Supabase document sync skipped: {e}")
         return False
@@ -110,27 +122,42 @@ async def sync_document_to_supabase(doc_dict: dict, user_jwt: str | None = None)
 async def fetch_documents_from_supabase(user_id: str | None, user_jwt: str | None = None) -> list[dict]:
     """
     Fetches persisted documents for a user from Supabase Cloud PostgreSQL.
-    Protects against Render Free Tier ephemeral SQLite wipes after redeploys.
+    Protects against Render Free Tier ephemeral SQLite wipes after redeploys AND expired user JWTs.
     """
     if not user_id:
         return []
+    params = {
+        "user_id": f"eq.{user_id}",
+        "order": "created_at.desc",
+        "limit": "50",
+    }
     try:
-        headers = _get_auth_headers(user_jwt)
-        params = {
-            "user_id": f"eq.{user_id}",
-            "order": "created_at.desc",
-            "limit": "30",
-        }
         async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get(
+            # 1. Try with user JWT first if provided
+            if user_jwt:
+                headers = _get_auth_headers(user_jwt)
+                resp = await client.get(
+                    f"{settings.SUPABASE_URL}/rest/v1/documents",
+                    headers=headers,
+                    params=params,
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, list) and len(data) > 0:
+                        return data
+
+            # 2. Fallback to server-side SUPABASE_SECRET_KEY (strictly filtered by user_id=eq.<user_id>)
+            # Handles expired JWTs after app updates/restarts or strict RLS policies
+            admin_headers = _get_auth_headers(None)
+            resp2 = await client.get(
                 f"{settings.SUPABASE_URL}/rest/v1/documents",
-                headers=headers,
+                headers=admin_headers,
                 params=params,
             )
-            if resp.status_code == 200:
-                data = resp.json()
-                if isinstance(data, list):
-                    return data
+            if resp2.status_code == 200:
+                data2 = resp2.json()
+                if isinstance(data2, list):
+                    return data2
     except Exception as e:
         logger.debug(f"Supabase fetch_documents skipped: {e}")
     return []
