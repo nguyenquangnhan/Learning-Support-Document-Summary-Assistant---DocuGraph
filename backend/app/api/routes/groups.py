@@ -315,6 +315,29 @@ async def share_resource_to_group(code: str, req: ShareResourceReq):
     return group
 
 
+@router.delete("/{code}/resources/{resource_id}")
+async def remove_resource_from_group(code: str, resource_id: str):
+    """Chỉ gỡ đúng 1 tài liệu theo resource_id khỏi kho tài nguyên chung của nhóm."""
+    clean_code = code.strip().upper()
+    group = LIVE_GROUPS.get(clean_code)
+    if not group:
+        raise HTTPException(status_code=404, detail="Nhóm không tồn tại")
+
+    removed = next((r for r in group.get("resources", []) if r["id"] == resource_id), None)
+    group["resources"] = [r for r in group.get("resources", []) if r["id"] != resource_id]
+    group["updated_at"] = time.time()
+    if removed:
+        group["last_event"] = {
+            "id": str(uuid.uuid4()),
+            "type": "resource_removed",
+            "actor_id": "system",
+            "actor_name": "Nhóm học",
+            "message": f"🗑️ Tài liệu \"{removed.get('title', '')}\" đã được gỡ khỏi nhóm.",
+            "timestamp": time.time(),
+        }
+    return group
+
+
 @router.delete("/{code}")
 async def delete_group_by_code(code: str):
     clean_code = code.strip().upper()

@@ -18,6 +18,7 @@ interface SharedDocsState {
   initializeSharedDocs: () => Promise<void>;
   markDocumentSharedInGroup: (docId: string, meta: SharedDocMeta) => Promise<void>;
   isDocumentSharedInGroup: (docId: string, groupId?: string, groupCode?: string) => boolean;
+  unlinkDocumentFromGroup: (docId: string, groupId?: string, groupCode?: string) => Promise<void>;
   unlinkGroupFromAllDocuments: (groupId?: string, groupCode?: string) => Promise<void>;
   unmarkDocumentShared: (docId: string) => Promise<void>;
 }
@@ -93,6 +94,36 @@ export const useSharedDocsStore = create<SharedDocsState>((set, get) => ({
         (Boolean(groupId) && g.groupId === groupId) ||
         (Boolean(targetCode) && normalizeCode(g.groupCode) === targetCode)
     );
+  },
+
+  unlinkDocumentFromGroup: async (docId, groupId, groupCode) => {
+    const targetCode = normalizeCode(groupCode);
+    if (!docId || (!groupId && !targetCode)) return;
+
+    const current = get().sharedGroupsByDocId;
+    const list = current[docId];
+    if (!list || list.length === 0) return;
+
+    const remaining = list.filter(
+      (g) =>
+        !(
+          (Boolean(groupId) && g.groupId === groupId) ||
+          (Boolean(targetCode) && normalizeCode(g.groupCode) === targetCode)
+        )
+    );
+    if (remaining.length === list.length) return;
+
+    const next = { ...current };
+    if (remaining.length > 0) {
+      next[docId] = remaining;
+    } else {
+      delete next[docId];
+    }
+
+    set({ sharedGroupsByDocId: next });
+    if (!isServer) {
+      await AsyncStorage.setItem(SHARED_DOCS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+    }
   },
 
   unlinkGroupFromAllDocuments: async (groupId, groupCode) => {

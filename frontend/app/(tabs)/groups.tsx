@@ -100,6 +100,7 @@ export default function GroupScreen() {
     sharedGroupsByDocId,
     markDocumentSharedInGroup,
     isDocumentSharedInGroup,
+    unlinkDocumentFromGroup,
     unlinkGroupFromAllDocuments,
   } = useSharedDocsStore();
   const currentUserId = user?.id || "guest_user";
@@ -121,6 +122,7 @@ export default function GroupScreen() {
   const [showShareDocModal, setShowShareDocModal] = useState(false);
   const [showMembersListModal, setShowMembersListModal] = useState(false);
   const [showDeleteGroupModal, setShowDeleteGroupModal] = useState(false);
+  const [resourceToRemove, setResourceToRemove] = useState<SharedResource | null>(null);
 
   // Inputs state
   const [newGroupName, setNewGroupName] = useState("");
@@ -655,6 +657,25 @@ export default function GroupScreen() {
     showToast(`Đã chia sẻ "${doc.title}" vào nhóm ${activeGroup.code}!`);
   };
 
+  // 7b. Remove a single shared document from the active group (giữ nguyên các tài liệu khác & Tủ sách cá nhân)
+  const handleConfirmRemoveResource = async () => {
+    if (!activeGroup || !resourceToRemove) return;
+    const targetRes = resourceToRemove;
+    try {
+      await api.delete(`/groups/${activeGroup.code}/resources/${targetRes.id}`);
+    } catch { }
+
+    const updatedGroups = groups.map((g) =>
+      g.id === activeGroup.id
+        ? { ...g, resources: g.resources.filter((r) => r.id !== targetRes.id) }
+        : g
+    );
+    await persistGroups(updatedGroups);
+    await unlinkDocumentFromGroup(targetRes.id, activeGroup.id, activeGroup.code);
+    setResourceToRemove(null);
+    showToast(`Đã gỡ "${targetRes.title}" khỏi kho tài nguyên nhóm!`);
+  };
+
   return (
     <View
       style={{ backgroundColor: isDarkMode ? "#0F172A" : "#F8FAFC" }}
@@ -942,6 +963,13 @@ export default function GroupScreen() {
                             {res.uploadedBy} • {res.numPages} trang
                           </Text>
                         </View>
+                        <TouchableOpacity
+                          onPress={() => setResourceToRemove(res)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          className="p-2 bg-red-50 rounded-xl border border-red-200 ml-2"
+                        >
+                          <Trash2 size={15} color="#EF4444" />
+                        </TouchableOpacity>
                       </View>
 
                       <View className="flex-row items-center bg-emerald-50 p-2 rounded-xl mb-3">
@@ -1419,6 +1447,43 @@ export default function GroupScreen() {
                 className="flex-1 py-3 rounded-xl bg-red-600 items-center"
               >
                 <Text className="text-xs font-bold text-white">Xóa nhóm ngay</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      {/* Modal 7: Xác nhận Gỡ 1 tài liệu cụ thể khỏi kho tài nguyên chung */}
+      <Modal
+        visible={Boolean(resourceToRemove)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setResourceToRemove(null)}
+      >
+        <View className="flex-1 bg-slate-900/55 justify-center items-center p-5">
+          <View className="bg-white w-full max-w-[360px] rounded-2xl p-5 border border-slate-200">
+            <Text className="text-base font-bold text-slate-900 mb-2">
+              Gỡ tài liệu khỏi nhóm?
+            </Text>
+            <Text className="text-xs text-slate-500 leading-5 mb-4">
+              Bạn muốn gỡ tài liệu{" "}
+              <Text className="font-bold text-slate-800">
+                "{resourceToRemove?.title}"
+              </Text>{" "}
+              khỏi kho tài nguyên chung của nhóm{" "}
+              <Text className="font-bold text-slate-800">{activeGroup?.code}</Text>? Các tài liệu khác trong nhóm và bản gốc trong Tủ sách cá nhân vẫn được giữ nguyên.
+            </Text>
+            <View className="flex-row gap-2.5">
+              <TouchableOpacity
+                onPress={() => setResourceToRemove(null)}
+                className="flex-1 py-3 rounded-xl bg-slate-100 items-center"
+              >
+                <Text className="text-xs font-bold text-slate-600">Hủy bỏ</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleConfirmRemoveResource}
+                className="flex-1 py-3 rounded-xl bg-red-600 items-center"
+              >
+                <Text className="text-xs font-bold text-white">Gỡ tài liệu này</Text>
               </TouchableOpacity>
             </View>
           </View>
